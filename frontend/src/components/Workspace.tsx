@@ -22,7 +22,7 @@ import { EconomicsView } from './EconomicsView';
 import { ExplainModal } from './ExplainModal';
 import { RestructureView } from './RestructureView';
 import { SelfCheckModal } from './SelfCheckModal';
-import { ErrorList, Spinner, WarnSummary } from './common';
+import { ErrorList, HeroFx, Spinner, WarnSummary } from './common';
 import { IconAlert, IconApply, IconArrowLeft, IconCheck, IconChevron, IconDownload, IconInfo, IconPrint, IconReset, IconRules, IconUpload } from './Icons';
 import { KpiStrip } from './KpiStrip';
 import { MobileChain } from './MobileChain';
@@ -310,6 +310,8 @@ export function Workspace({ source, process, validation, meta, sampleScenario, o
 
   return (
     <div className={`ws${selView && !mobile ? ' has-panel' : ''}`}>
+      <div className="ws-hero hero-surface">
+      <HeroFx />
       <header className="ws-head">
         <div className="ws-head-main">
           <button type="button" className="btn btn-ghost btn-sm ws-back" onClick={onExit}>
@@ -411,6 +413,7 @@ export function Workspace({ source, process, validation, meta, sampleScenario, o
             <span>Применить рекомендации</span>
           </button>
         </div>
+      </div>
       </div>
 
       {condOverridden ? (

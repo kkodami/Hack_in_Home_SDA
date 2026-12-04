@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import {
   Background,
   BackgroundVariant,
@@ -225,7 +225,7 @@ function GraphInner({ views, edges, meta, scale, selected, onSelect, fitToken }:
           targetHandle: 'l',
           type: 'straight',
           className: `gedge gedge-${row}`,
-          markerEnd: { type: MarkerType.ArrowClosed, width: 14, height: 14, color: row === 'asis' ? '#8A8F99' : '#0E6B63' },
+          markerEnd: { type: MarkerType.ArrowClosed, width: 14, height: 14, color: row === 'asis' ? '#7D8597' : '#0C54E6' },
           focusable: false,
           selectable: false,
         });
@@ -402,7 +402,7 @@ function GraphInner({ views, edges, meta, scale, selected, onSelect, fitToken }:
           selectionKeyCode={null}
           multiSelectionKeyCode={null}
         >
-          <Background variant={BackgroundVariant.Dots} gap={22} size={1} color="#D9D6CF" />
+          <Background variant={BackgroundVariant.Dots} gap={22} size={1} color="#D3DCEE" />
         </ReactFlow>
       </div>
       {canPan ? (
@@ -417,6 +417,7 @@ function GraphInner({ views, edges, meta, scale, selected, onSelect, fitToken }:
             max={Math.round(r.max - r.min)}
             step={1}
             value={sliderVal}
+            style={{ '--fill': `${r.max - r.min > 0 ? (sliderVal / (r.max - r.min)) * 100 : 0}%` } as CSSProperties}
             onChange={(e) => {
               const vp = rf.getViewport();
               void rf.setViewport({ ...vp, x: r.max - Number(e.target.value) });

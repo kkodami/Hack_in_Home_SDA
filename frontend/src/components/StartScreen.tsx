@@ -3,7 +3,7 @@ import type { MetaView } from '../api/normalize';
 import type { ApiErrorItem, Process, SampleInfo } from '../api/types';
 import { readTextFile } from '../lib/download';
 import { integer, plural } from '../lib/format';
-import { ErrorList, Spinner } from './common';
+import { ErrorList, HeroFx, Spinner } from './common';
 import { IconAlert, IconArrowRight, IconCheck, IconChevronDown, IconFile, IconRules, IconTable, IconUpload } from './Icons';
 import { SelfCheckModal } from './SelfCheckModal';
 import { TextToProcess } from './TextToProcess';
@@ -61,7 +61,8 @@ export function StartScreen(p: Props) {
   return (
     <main className="start" id="main">
       <div className="start-inner">
-        <header className="start-head">
+        <header className="start-head hero-surface">
+          <HeroFx />
           <div className="brand">
             <span className="brand-mark" aria-hidden="true">
               <span />
@@ -85,6 +86,7 @@ export function StartScreen(p: Props) {
               <span className="muted small">или загрузите свой файл ниже</span>
             </div>
           ) : null}
+          <StartVisual />
         </header>
 
         {p.backendDown ? (
@@ -227,6 +229,34 @@ export function StartScreen(p: Props) {
       </div>
       {selfOpen ? <SelfCheckModal onClose={closeSelf} /> : null}
     </main>
+  );
+}
+
+/** Декоративная мини-схема в шапке: две строки этапов с полосами времени, без данных. */
+const SV_ROWS: { id: 'asis' | 'tobe'; label: string; widths: number[] }[] = [
+  { id: 'asis', label: 'As-Is', widths: [72, 92, 58, 84] },
+  { id: 'tobe', label: 'To-Be', widths: [38, 52, 58, 30] },
+];
+
+function StartVisual() {
+  return (
+    <div className="start-visual" aria-hidden="true">
+      {SV_ROWS.map((r) => (
+        <div key={r.id} className={`sv-row sv-${r.id}`}>
+          <span className="sv-tag">{r.label}</span>
+          <div className="sv-nodes">
+            {r.widths.map((w, i) => (
+              <span key={i} className="sv-node">
+                <span className="sv-line" />
+                <span className="sv-bar">
+                  <i style={{ width: `${w}%`, animationDelay: `${0.3 + i * 0.12 + (r.id === 'tobe' ? 0.5 : 0)}s` }} />
+                </span>
+              </span>
+            ))}
+          </div>
+        </div>
+      ))}
+    </div>
   );
 }
 

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type CSSProperties } from 'react';
 import { techName, type MetaView } from '../api/normalize';
 import type { CalculateResponse, Process } from '../api/types';
 import { factor, hours, integer, minutes, money, numToInput, parseNum } from '../lib/format';
@@ -133,6 +133,7 @@ export function CalcView(p: Props) {
                 step={0.05}
                 disabled={!gOn}
                 value={p.globalFactor ?? 0.6}
+                style={{ '--fill': `${(((p.globalFactor ?? 0.6) - 0.1) / 1.4) * 100}%` } as CSSProperties}
                 onChange={(e) => p.onGlobal(Number(e.target.value))}
               />
               <div className="slider-scale" aria-hidden="true">

@@ -1,5 +1,6 @@
 import type { CalculateResponse, Kpi } from '../api/types';
 import { hours, minutes, money, pct, signed } from '../lib/format';
+import { HeroFx } from './common';
 
 interface Item {
   key: keyof Kpi;
@@ -16,6 +17,22 @@ const ITEMS: Item[] = [
   { key: 'monthly_labor_hours', label: 'Трудозатраты', unit: 'ч / мес', f: hours },
   { key: 'monthly_labor_cost_rub', label: 'Стоимость труда', unit: '₽ / мес', f: money },
 ];
+
+/** Мини-график: две полосы As-Is и To-Be в одном масштабе (чисто визуальная подсказка, значения — в тексте выше). */
+function KpiBars({ a, b }: { a: number; b: number }) {
+  const max = Math.max(Math.abs(a), Math.abs(b));
+  const w = (n: number) => (max > 0 ? `${Math.max((Math.abs(n) / max) * 100, n === 0 ? 0 : 2)}%` : '0%');
+  return (
+    <div className="kpi-bars" aria-hidden="true">
+      <span className="kpi-bar">
+        <i className="kpi-bar-a" style={{ width: w(a) }} />
+      </span>
+      <span className="kpi-bar">
+        <i className="kpi-bar-b" style={{ width: w(b) }} />
+      </span>
+    </div>
+  );
+}
 
 export function KpiStrip({ calc, stale, pending }: { calc: CalculateResponse | null; stale: boolean; pending: boolean }) {
   if (!calc) {
@@ -55,6 +72,7 @@ export function KpiStrip({ calc, stale, pending }: { calc: CalculateResponse | n
               {i.f(b)}
             </div>
             <div className="kpi-asis">As-Is {i.f(a)}</div>
+            <KpiBars a={a} b={b} />
             <div className={`kpi-delta kpi-${tone}`}>
               {tone === 'flat' ? 'без изменений' : signed(d, i.f)}
               {i.pctKey && tone !== 'flat' ? <span className="kpi-pct">{p === null || p === undefined ? 'доля не определена' : `${signed(-p, (n) => pct(n))}`}</span> : null}
@@ -64,6 +82,7 @@ export function KpiStrip({ calc, stale, pending }: { calc: CalculateResponse | n
         );
       })}
       <div className={`kpi kpi-hero ${saving < 0 ? 'is-worse' : saving > 0 ? 'is-better' : ''}`}>
+        <HeroFx />
         <div className="kpi-label">Условная валовая экономия трудозатрат</div>
         <div className="kpi-hero-val">
           {saving < 0 ? <span className="kpi-hero-tag">Ухудшение</span> : null}

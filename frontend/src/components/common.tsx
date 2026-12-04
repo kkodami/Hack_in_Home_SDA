@@ -166,6 +166,17 @@ export function Modal({
   );
 }
 
+/** Декоративный слой для градиентной плашки: мягкие медленные пятна света. */
+export function HeroFx() {
+  return (
+    <span className="hero-fx" aria-hidden="true">
+      <i />
+      <i />
+      <i />
+    </span>
+  );
+}
+
 export function Spinner({ label }: { label?: string }) {
   return (
     <span className="spinner-wrap" role="status">
