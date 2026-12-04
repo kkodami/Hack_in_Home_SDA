@@ -1,0 +1,63 @@
+{
+  "process_id": "P003",
+  "name": "Уже оптимизированный внутренний запрос",
+  "description": "Контрпример: нельзя выдумывать проблемы или рекомендовать LLM ради использования LLM.",
+  "monthly_volume": 300,
+  "hourly_cost_rub": 1100,
+  "steps": [
+    {
+      "step_id": "s1",
+      "name": "Автоматическая регистрация",
+      "role": "Сервис",
+      "action_type": "data_entry",
+      "processing_min": 0.4,
+      "waiting_min": 0.2,
+      "error_rate": 0.002,
+      "automation_policy": "allow",
+      "next_steps": [
+        "s2"
+      ],
+      "description": "Стабильный API; ручной работы почти нет"
+    },
+    {
+      "step_id": "s2",
+      "name": "Проверка полей по правилам",
+      "role": "Сервис",
+      "action_type": "rule_check",
+      "processing_min": 0.3,
+      "waiting_min": 0.1,
+      "error_rate": 0.001,
+      "automation_policy": "allow",
+      "next_steps": [
+        "s3"
+      ],
+      "description": "Детерминированные правила и автотесты"
+    },
+    {
+      "step_id": "s3",
+      "name": "Ответственный контроль исключений",
+      "role": "Специалист",
+      "action_type": "expert_judgment",
+      "processing_min": 2.0,
+      "waiting_min": 3.0,
+      "error_rate": 0.005,
+      "automation_policy": "manual_only",
+      "next_steps": [
+        "s4"
+      ],
+      "description": "Только сложные исключения; нужен ответственный человек"
+    },
+    {
+      "step_id": "s4",
+      "name": "Автоматическое уведомление",
+      "role": "Сервис",
+      "action_type": "notification",
+      "processing_min": 0.2,
+      "waiting_min": 0.1,
+      "error_rate": 0.001,
+      "automation_policy": "allow",
+      "next_steps": [],
+      "description": "Автоматизировано"
+    }
+  ]
+}

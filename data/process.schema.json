@@ -1,0 +1,112 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.org/hackinhome/ai-process-architect/process.schema.json",
+  "title": "AI Process Architect: синтетический линейный бизнес-процесс",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "process_id",
+    "name",
+    "monthly_volume",
+    "hourly_cost_rub",
+    "steps"
+  ],
+  "properties": {
+    "process_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "description": {
+      "type": "string"
+    },
+    "monthly_volume": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "hourly_cost_rub": {
+      "type": "number",
+      "minimum": 0
+    },
+    "steps": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 30,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "step_id",
+          "name",
+          "role",
+          "action_type",
+          "processing_min",
+          "waiting_min",
+          "automation_policy",
+          "next_steps"
+        ],
+        "properties": {
+          "step_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "role": {
+            "type": "string",
+            "minLength": 1
+          },
+          "action_type": {
+            "enum": [
+              "data_entry",
+              "document_analysis",
+              "rule_check",
+              "data_lookup",
+              "expert_judgment",
+              "approval",
+              "notification",
+              "reporting",
+              "other"
+            ]
+          },
+          "processing_min": {
+            "type": "number",
+            "minimum": 0
+          },
+          "waiting_min": {
+            "type": "number",
+            "minimum": 0
+          },
+          "error_rate": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "automation_policy": {
+            "enum": [
+              "allow",
+              "human_review",
+              "manual_only"
+            ]
+          },
+          "next_steps": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "description": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

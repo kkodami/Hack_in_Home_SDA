@@ -1,0 +1,77 @@
+{
+  "process_id": "P002",
+  "name": "Подготовка ежемесячного управленческого отчёта",
+  "description": "Есть интеграционная и редакционная части; время ожидания согласования существенно больше рабочего времени.",
+  "monthly_volume": 40,
+  "hourly_cost_rub": 1400,
+  "steps": [
+    {
+      "step_id": "s1",
+      "name": "Сбор данных из трёх систем",
+      "role": "Аналитик",
+      "action_type": "data_lookup",
+      "processing_min": 45,
+      "waiting_min": 30,
+      "error_rate": 0.03,
+      "automation_policy": "allow",
+      "next_steps": [
+        "s2"
+      ],
+      "description": "Регулярная выгрузка данных"
+    },
+    {
+      "step_id": "s2",
+      "name": "Сверка показателей",
+      "role": "Аналитик",
+      "action_type": "rule_check",
+      "processing_min": 35,
+      "waiting_min": 15,
+      "error_rate": 0.04,
+      "automation_policy": "allow",
+      "next_steps": [
+        "s3"
+      ],
+      "description": "Проверка по фиксированным формулам"
+    },
+    {
+      "step_id": "s3",
+      "name": "Подготовка текста комментариев",
+      "role": "Аналитик",
+      "action_type": "reporting",
+      "processing_min": 55,
+      "waiting_min": 0,
+      "error_rate": 0.08,
+      "automation_policy": "human_review",
+      "next_steps": [
+        "s4"
+      ],
+      "description": "Текстовое объяснение отклонений с проверкой исходных цифр"
+    },
+    {
+      "step_id": "s4",
+      "name": "Согласование руководителем",
+      "role": "Руководитель",
+      "action_type": "approval",
+      "processing_min": 12,
+      "waiting_min": 480,
+      "error_rate": 0.01,
+      "automation_policy": "manual_only",
+      "next_steps": [
+        "s5"
+      ],
+      "description": "Ответственный утверждает отчёт"
+    },
+    {
+      "step_id": "s5",
+      "name": "Рассылка отчёта",
+      "role": "Аналитик",
+      "action_type": "notification",
+      "processing_min": 8,
+      "waiting_min": 0,
+      "error_rate": 0.01,
+      "automation_policy": "allow",
+      "next_steps": [],
+      "description": "Шаблонная рассылка"
+    }
+  ]
+}
