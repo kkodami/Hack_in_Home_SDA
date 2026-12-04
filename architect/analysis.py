@@ -9,7 +9,7 @@ from decimal import ROUND_UP, Decimal
 
 from . import calc
 from .calc import CTX, D, HUNDRED, SIXTY, ZERO, out, pct_ru, ru
-from .catalog import (ACTION_NAME, AUTOMATED_ROLES, CUE_GROUPS_BY_TECHNOLOGY, DEFAULT_PROCESSING_FACTORS, ENGINE,
+from .catalog import (TINY_PROCESSING_MIN, ACTION_NAME, AUTOMATED_ROLES, CUE_GROUPS_BY_TECHNOLOGY, DEFAULT_PROCESSING_FACTORS, ENGINE,
                       FACTOR_BASIS, FACTOR_NOTE, KEYWORD_EXCLUSIONS, KEYWORDS, ROUTINE_ACTIONS,
                       SMALL_EFFECT_HOURS_MULTIPLIER, TECHNOLOGY_BY_ID, WAITING_BASIS_AUTOMATED, WAITING_BASIS_MANUAL,
                       WAITING_BASIS_SERVICE,
@@ -101,7 +101,7 @@ def _facts(process, settings):
         cost = CTX.divide(CTX.multiply(CTX.multiply(volume, p), rate), SIXTY)
         if _role_automated(s["role"].strip().casefold()):
             reason = "role"
-        elif p < 1 and hours < big_h:
+        elif p < TINY_PROCESSING_MIN and hours < big_h:
             reason = "tiny_processing"  # ручной работы почти нет и объём не делает этап крупным
         else:
             reason = None
@@ -440,7 +440,7 @@ def _choose_technology(action, policy, cues, volume, st):
         if "structured" in cues:
             return "template_automation", f"в описании указан типовой результат («{cues['structured'][0]}»)", None
         if policy == "human_review":
-            return ("llm_assistant", "признаков шаблона нет, а политика human_review говорит о результате, который "
+            return ("llm_assistant", "признаков шаблона нет, а политика «только с проверкой человеком» говорит о результате, который "
                                      "проверяет человек, — это характерно для нетиповых текстов", None)
         return "template_automation", None, None
     if action == "expert_judgment":
@@ -531,13 +531,13 @@ def _recommend(f, signals, material, st, totals, process, main_bottleneck):
                                  "processing_floor_min": None}}
 
     if policy == "manual_only":
-        rec["policy_note"] = ("Политика manual_only: этап выполняет человек, технология — manual, активное время не "
+        rec["policy_note"] = ("Политика «только вручную»: этап выполняет человек (ручное выполнение), активное время не "
                               "сокращается. Менять можно только ожидание — отдельной организационной гипотезой.")
     elif policy == "human_review":
-        rec["policy_note"] = ("Политика human_review: технология только готовит результат, подтверждает его человек "
+        rec["policy_note"] = ("Политика «только с проверкой человеком»: технология только готовит результат, подтверждает его человек "
                               "(см. human_control).")
     else:
-        rec["policy_note"] = "Политика allow: автоматизация допустима, но не обязательна — предлагается только при существенном сигнале."
+        rec["policy_note"] = "Политика «автоматизация допустима»: автоматизация возможна, но не обязательна — предлагается только при существенном сигнале."
 
     problem_parts = [f"{x['title']} — {x['evidence']}" for x in signals]
     if main_bottleneck and waiting_sig:
@@ -554,8 +554,8 @@ def _recommend(f, signals, material, st, totals, process, main_bottleneck):
         rec["kind"] = "assist" if assist else "automate"
         rec["technology"] = tech
         rec["problem"] = problem_text
-        policy_clause = ("Политика allow это допускает." if policy == "allow"
-                         else "Политика human_review соблюдена: результат подтверждает человек.")
+        policy_clause = ("Политика «автоматизация допустима» это разрешает." if policy == "allow"
+                         else "Политика «только с проверкой человеком» соблюдена: результат подтверждает человек.")
         rec["rationale"] = f"{t['fit']} {policy_clause}"
         args = [f"Масштаб: {scale}."]
         when_idx = 1 if (tech == "ocr_llm_human_review" and "scan" not in f["cues"]) else 0
@@ -602,9 +602,9 @@ def _recommend(f, signals, material, st, totals, process, main_bottleneck):
         would = _choose_technology(action, "allow", f["cues"], None, st)[0] if action != "approval" else None
         if would:
             rec["alternatives_rejected"].append({"technology": would,
-                                                 "reason": f"Запрещено политикой manual_only: этап «{action_ru}» выполняет человек."})
+                                                 "reason": f"Запрещено политикой «только вручную»: этап «{action_ru}» выполняет человек."})
         rec["alternatives_rejected"].append({"technology": "llm_assistant",
-                                             "reason": "Подсказки модели при выполнении этапа — тоже автоматизация выполнения; политика manual_only её исключает."})
+                                             "reason": "Подсказки модели при выполнении этапа — тоже автоматизация выполнения; политика «только вручную» её исключает."})
         rec["kind"] = "organizational" if (waiting_sig or error_sig) else "keep"
         rec["problem"] = problem_text or "Существенных сигналов нет."
         rec["arguments"] = [f"Масштаб: {scale}.", "Проверки порогов: " + "; ".join(checks) + "."]
@@ -737,7 +737,7 @@ def _recommend(f, signals, material, st, totals, process, main_bottleneck):
                     "mitigation": "Классификация ошибок по причинам, регрессионные тесты после корректировки, мониторинг доли ошибок."}
         else:
             if policy == "manual_only":
-                why = "политика manual_only"
+                why = "политика «только вручную»"
             elif not material:
                 why = "трудозатраты ниже порога существенности"
             elif rejected is not None:
@@ -759,7 +759,7 @@ def _recommend(f, signals, material, st, totals, process, main_bottleneck):
 
     if rec["kind"] == "keep" and signals:
         if policy == "manual_only":
-            why = "политика manual_only запрещает автоматизацию выполнения, а сигнала по ожиданию или ошибкам нет"
+            why = "политика «только вручную» запрещает автоматизацию выполнения, а сигнала по ожиданию или ошибкам нет"
         elif action == "approval":
             why = "для согласования автоутверждение не предлагается, а сигнала по ожиданию или ошибкам нет"
         elif action == "other":
@@ -780,7 +780,7 @@ def _recommend(f, signals, material, st, totals, process, main_bottleneck):
                          "mitigation": "Сверить время этапа с регламентом или замером и повторить анализ."}]
     elif rec["kind"] == "keep":
         why = "; ".join(_why_no_signal(f, st))
-        prefix = "Изменения не требуются (этап остаётся ручным по политике manual_only): " if policy == "manual_only" \
+        prefix = "Изменения не требуются (этап остаётся ручным по политике «только вручную»): " if policy == "manual_only" \
             else "Изменения не требуются: "
         rec["rationale"] = prefix + why + "."
         rec["risks"] = [{"title": "Проблема вне данных процесса останется незамеченной", "level": "low",
@@ -900,7 +900,7 @@ def _observations(steps_out, facts, totals, st):
                        "сильнее влияют меры по очереди, чем сокращение активной работы.")
     manual = sum(1 for f in facts if f["step"]["automation_policy"] == "manual_only")
     if manual == n and n > 1:
-        obs.append(f"Все {n} этапов — manual_only: технологии выполнения не применимы по политике, возможны только "
+        obs.append(f"Все {n} этапов выполняются только вручную: технологии выполнения не применимы по политике, возможны только "
                    "организационные меры по очереди и качеству.")
     return obs
 

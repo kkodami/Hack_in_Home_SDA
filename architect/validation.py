@@ -12,7 +12,7 @@ from collections import deque
 from jsonschema import Draft202012Validator
 
 from .catalog import (ACTION_NAME, ACTION_TYPES, DATA_DIR, LIMITS, NON_AUTOMATION_TECHNOLOGIES, POLICIES,
-                      POLICY_NAME, SETTINGS, SETTINGS_BY_KEY, TECHNOLOGIES)
+                      POLICY_NAME, SETTINGS, SETTINGS_BY_KEY, TECHNOLOGIES, policy_ru, tech_ru)
 from .calc import CTX, D
 
 PROCESS_SCHEMA = json.loads((DATA_DIR / "process.schema.json").read_text(encoding="utf-8"))
@@ -60,10 +60,10 @@ FIELD_HINTS = {
     "processing_min": "Число минут ≥ 0 на один экземпляр процесса.",
     "waiting_min": "Число минут ≥ 0 на один экземпляр процесса.",
     "error_rate": "Доля от 0 до 1, например 0.08 = 8%. Поле можно не указывать.",
-    "automation_policy": "Одно из значений: allow, human_review, manual_only.",
+    "automation_policy": "Одно из значений: " + ", ".join(f"{p['id']} ({p['name'].lower()})" for p in POLICIES) + ".",
     "next_steps": "Массив id следующего этапа, у последнего этапа — [].",
     "scenario_id": "Строка, например \"S001\".",
-    "technology": "Одно из значений: " + ", ".join(t["id"] for t in TECHNOLOGIES) + ".",
+    "technology": "Одно из значений: " + ", ".join(f"{t['id']} ({t['name']})" for t in TECHNOLOGIES) + ".",
     "rationale": "Кратко объясните выбор технологии для этапа.",
     "processing_factor": "Число ≥ 0; новое время = исходное × множитель.",
     "waiting_factor": "Число ≥ 0; новое ожидание = исходное × множитель.",
@@ -512,7 +512,7 @@ def _process_warnings(process):
     missing = [s["step_id"] for s in steps if "error_rate" not in s]
     if missing:
         warnings.append(make_warning("warn.missing_error_rate", "steps",
-                                     f"error_rate не указан у этапов: {', '.join(short(m, 20) for m in missing[:10])}"
+                                     f"Доля ошибок (error_rate) не указана у этапов: {', '.join(short(m, 20) for m in missing[:10])}"
                                      f"{' …' if len(missing) > 10 else ''}. Это не ошибка: сигнал по ошибкам для них не оценивается (нет данных)."))
     return warnings
 
@@ -556,16 +556,32 @@ def summarize(process):
 
 # ---------------------------------------------------------------- сценарий
 
+def _has_error_under(errors, prefix):
+    """Есть ли ошибка по пути prefix или внутри него (step_overrides[1] не задевает step_overrides[10])."""
+    return any(e["path"] == prefix or e["path"].startswith(prefix + ".") or e["path"].startswith(prefix + "[")
+               for e in errors)
+
+
 def validate_scenario(process, scenario, process_ok=True):
-    """→ (errors, warnings). Проверки, зависящие от процесса, — только при валидном процессе."""
+    """→ (errors, warnings). Проверки, зависящие от процесса, — только при валидном процессе.
+
+    Ошибки схемы не скрывают нарушений политик: логические проверки выполняются для тех изменений
+    этапов (step_overrides[i]), в которых нет ошибок схемы и лимитов; изменения с такими ошибками пропускаются.
+    """
     describer = _Describer(scenario, "scenario", process if process_ok else None)
     errors = _schema_errors(SCENARIO_VALIDATOR, scenario, describer)
     errors += _limit_errors(scenario, describer)
     warnings = []
-    if errors or not process_ok:
+    if not process_ok or not isinstance(scenario, dict):
         return finalize(errors), warnings
+    overrides = scenario.get("step_overrides")
+    if not isinstance(overrides, list) or any(e["path"] == "step_overrides" for e in errors):
+        overrides = []  # ошибка у массива целиком — по отдельным изменениям ничего не проверяем
+    shape_errors = list(errors)
+    clean = [(i, o) for i, o in enumerate(overrides)
+             if isinstance(o, dict) and not _has_error_under(shape_errors, f"step_overrides[{i}]")]
 
-    for i, o in enumerate(scenario["step_overrides"]):
+    for i, o in clean:
         where, _ = describer.where(["step_overrides", i])
         if not o["rationale"].strip():
             errors.append(make_error("scenario.blank_rationale", f"step_overrides[{i}].rationale",
@@ -578,16 +594,17 @@ def validate_scenario(process, scenario, process_ok=True):
                                          f"{where}: обоснование {key} состоит только из пробелов — "
                                          "изменение времени должно быть объяснено.", FIELD_HINTS[key]))
 
-    if scenario["process_id"] != process["process_id"]:
+    pid = scenario.get("process_id")
+    if isinstance(pid, str) and not _has_error_under(shape_errors, "process_id") and pid != process["process_id"]:
         errors.append(make_error(
             "scenario.process_mismatch", "process_id",
-            f"Сценарий: process_id = {show(scenario['process_id'])} не совпадает с загруженным процессом "
+            f"Сценарий: process_id = {show(pid)} не совпадает с загруженным процессом "
             f"{show(process['process_id'])}. Сценарий относится к другому процессу.",
             "Загрузите сценарий для этого процесса или исправьте process_id."))
 
     steps = {s["step_id"]: s for s in process["steps"]}
     seen = {}
-    for i, o in enumerate(scenario["step_overrides"]):
+    for i, o in clean:
         sid = o["step_id"]
         where, _ = describer.where(["step_overrides", i])
         if sid not in steps:
@@ -605,72 +622,83 @@ def validate_scenario(process, scenario, process_ok=True):
                 "Объедините изменения в одну запись."))
             continue
         seen[sid] = i
-        step = steps[sid]
-        tech = o["technology"]
-        policy = step["automation_policy"]
-        automated = tech not in NON_AUTOMATION_TECHNOLOGIES
-        new_values = {}
-        for kind in ("processing", "waiting"):
-            original = D(step[kind + "_min"])
-            if kind + "_min" in o:
-                new = D(o[kind + "_min"])
-            elif kind + "_factor" in o:
-                new = CTX.multiply(original, D(o[kind + "_factor"]))
-            else:
-                new = original
-            new_values[kind] = (original, new)
-            if new > LIMITS["max_abs_number"]:
-                errors.append(make_error("limits.number_too_large", f"step_overrides[{i}].{kind}_factor",
-                                         f"{where}: расчётное время {kind} = {new} мин превышает 1 000 000 000.",
-                                         "Уменьшите множитель."))
-        if policy == "manual_only" and automated:
-            errors.append(make_error(
-                "policy.manual_only_technology", f"step_overrides[{i}].technology",
-                f"{where}: политика этапа manual_only (только вручную), а выбрана технология {show(tech)}. "
-                "Для такого этапа допустимы только manual или none: автоматизация выполнения запрещена.",
-                "Выберите technology: manual; ожидание можно изменить отдельной организационной гипотезой."))
-        p_orig, p_new = new_values["processing"]
-        if policy == "manual_only" and p_new < p_orig:
-            errors.append(make_error(
-                "policy.manual_only_processing_reduced", f"step_overrides[{i}].processing_" +
-                ("min" if "processing_min" in o else "factor"),
-                f"{where}: политика manual_only, активное время уменьшено с {p_orig.normalize():f} до "
-                f"{p_new.normalize():f} мин. Сокращать активное время ручного этапа нельзя; менять можно только ожидание "
-                "с отдельным организационным обоснованием.",
-                "Оставьте processing без изменений (или не меньше исходного)."))
-        needs_control = (policy == "human_review" and automated) or tech == "ocr_llm_human_review"
-        if needs_control and not o.get("human_control", "").strip():
-            reason = ("политика этапа human_review требует подтверждения человеком" if policy == "human_review"
-                      else "технология ocr_llm_human_review по определению включает проверку человеком")
-            errors.append(make_error(
-                "policy.human_control_required", f"step_overrides[{i}].human_control",
-                f"{where}: выбрана технология {show(tech)}, {reason}, но поле human_control не заполнено. "
-                "Автоматическое финальное решение без проверки недопустимо.",
-                FIELD_HINTS["human_control"]))
-
-        # Предупреждения
-        for kind, title in (("processing", "активное время"), ("waiting", "ожидание")):
-            orig, new = new_values[kind]
-            if new > orig:
-                warnings.append(make_warning(
-                    "warn.time_increased", f"step_overrides[{i}].{kind}_" + ("min" if kind + "_min" in o else "factor"),
-                    f"{where}: {title} увеличено с {orig.normalize():f} до {new.normalize():f} мин — это ухудшение, проверьте допущение."))
-            factor = o.get(kind + "_factor")
-            if factor is not None and factor > 1:
-                warnings.append(make_warning(
-                    "warn.factor_above_one", f"step_overrides[{i}].{kind}_factor",
-                    f"{where}: {kind}_factor = {show(factor)} > 1 — время увеличится."))
-        w_orig, w_new = new_values["waiting"]
-        if w_new < w_orig and not automated:
-            warnings.append(make_warning(
-                "warn.waiting_reduced_without_technology", f"step_overrides[{i}].waiting_assumption",
-                f"{where}: ожидание уменьшено ({w_orig.normalize():f} → {w_new.normalize():f} мин) без изменения технологии — "
-                "это организационная гипотеза (очередь, SLA, приоритизация); проверьте, что обоснование это отражает."))
-        if automated and p_new == p_orig:
-            warnings.append(make_warning(
-                "warn.technology_without_effect", f"step_overrides[{i}].technology",
-                f"{where}: назначена технология {show(tech)}, но активное время не изменено — эффект в расчёте не учтён."))
+        o_errors, o_warnings = _override_checks(i, o, steps[sid], where)
+        errors += o_errors
+        warnings += o_warnings
     return finalize(errors), warnings
+
+
+def _override_checks(i, o, step, where):
+    """Политики и предупреждения для одного изменения этапа, прошедшего схему."""
+    errors, warnings = [], []
+    tech = o["technology"]
+    policy = step["automation_policy"]
+    automated = tech not in NON_AUTOMATION_TECHNOLOGIES
+    new_values = {}
+    for kind in ("processing", "waiting"):
+        original = D(step[kind + "_min"])
+        if kind + "_min" in o:
+            new = D(o[kind + "_min"])
+        elif kind + "_factor" in o:
+            new = CTX.multiply(original, D(o[kind + "_factor"]))
+        else:
+            new = original
+        new_values[kind] = (original, new)
+        if new > LIMITS["max_abs_number"]:
+            errors.append(make_error("limits.number_too_large", f"step_overrides[{i}].{kind}_factor",
+                                     f"{where}: расчётное время {kind} = {new} мин превышает 1 000 000 000.",
+                                     "Уменьшите множитель."))
+    if policy == "manual_only" and automated:
+        errors.append(make_error(
+            "policy.manual_only_technology", f"step_overrides[{i}].technology",
+            f"{where}: политика этапа {policy_ru('manual_only')}, а выбрана технология {tech_ru(tech)}. "
+            f"Для такого этапа допустимы только {tech_ru('manual')} или {tech_ru('none')}: автоматизация выполнения "
+            "запрещена.",
+            f"Выберите технологию {tech_ru('manual')} (manual); ожидание можно изменить отдельной организационной "
+            "гипотезой."))
+    p_orig, p_new = new_values["processing"]
+    if policy == "manual_only" and p_new < p_orig:
+        errors.append(make_error(
+            "policy.manual_only_processing_reduced", f"step_overrides[{i}].processing_" +
+            ("min" if "processing_min" in o else "factor"),
+            f"{where}: политика {policy_ru('manual_only')}, активное время уменьшено с {p_orig.normalize():f} до "
+            f"{p_new.normalize():f} мин. Сокращать активное время ручного этапа нельзя; менять можно только ожидание "
+            "с отдельным организационным обоснованием.",
+            "Оставьте активное время без изменений (или не меньше исходного)."))
+    needs_control = (policy == "human_review" and automated) or tech == "ocr_llm_human_review"
+    if needs_control and not o.get("human_control", "").strip():
+        reason = (f"политика этапа {policy_ru('human_review')} требует подтверждения человеком"
+                  if policy == "human_review"
+                  else f"технология {tech_ru('ocr_llm_human_review')} по определению включает проверку человеком")
+        errors.append(make_error(
+            "policy.human_control_required", f"step_overrides[{i}].human_control",
+            f"{where}: выбрана технология {tech_ru(tech)}, {reason}, но поле human_control (контроль человеком) "
+            "не заполнено. Автоматическое финальное решение без проверки недопустимо.",
+            FIELD_HINTS["human_control"]))
+
+    # Предупреждения
+    for kind, title in (("processing", "активное время"), ("waiting", "ожидание")):
+        orig, new = new_values[kind]
+        if new > orig:
+            warnings.append(make_warning(
+                "warn.time_increased", f"step_overrides[{i}].{kind}_" + ("min" if kind + "_min" in o else "factor"),
+                f"{where}: {title} увеличено с {orig.normalize():f} до {new.normalize():f} мин — это ухудшение, проверьте допущение."))
+        factor = o.get(kind + "_factor")
+        if factor is not None and factor > 1:
+            warnings.append(make_warning(
+                "warn.factor_above_one", f"step_overrides[{i}].{kind}_factor",
+                f"{where}: {kind}_factor = {show(factor)} > 1 — время увеличится."))
+    w_orig, w_new = new_values["waiting"]
+    if w_new < w_orig and not automated:
+        warnings.append(make_warning(
+            "warn.waiting_reduced_without_technology", f"step_overrides[{i}].waiting_assumption",
+            f"{where}: ожидание уменьшено ({w_orig.normalize():f} → {w_new.normalize():f} мин) без изменения технологии — "
+            "это организационная гипотеза (очередь, SLA, приоритизация); проверьте, что обоснование это отражает."))
+    if automated and p_new == p_orig:
+        warnings.append(make_warning(
+            "warn.technology_without_effect", f"step_overrides[{i}].technology",
+            f"{where}: назначена технология {tech_ru(tech)}, но активное время не изменено — эффект в расчёте не учтён."))
+    return errors, warnings
 
 
 # ---------------------------------------------------------------- настройки анализа

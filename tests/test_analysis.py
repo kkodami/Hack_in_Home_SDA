@@ -228,7 +228,8 @@ class ExpertReviewTests(unittest.TestCase):
         self.assertIn("минимального вклада 20%", s1["rationale"])
         self.assertIn("1\u00a0440 мин", s1["rationale"])
         self.assertIn("Активное время не меняется", r["verdict"]["summary"])
-        self.assertTrue(any("manual_only" in o for o in r["verdict"]["observations"]))
+        self.assertTrue(any("выполняются только вручную" in o for o in r["verdict"]["observations"]))
+        self.assertFalse(any("manual_only" in o for o in r["verdict"]["observations"]))
         self.assertEqual(r["suggested_effect"]["delta"]["gross_labor_saving_rub_per_month"], 0)
 
     def test_V06_fully_automated_no_changes(self):

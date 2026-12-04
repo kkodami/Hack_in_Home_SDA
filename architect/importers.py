@@ -4,7 +4,7 @@ import io
 import math
 import re
 
-from .validation import make_error, short
+from .validation import make_error, short, validate_process
 
 COLUMNS = ("step_id", "name", "role", "action_type", "processing_min", "waiting_min", "error_rate",
            "automation_policy", "description")
@@ -13,6 +13,8 @@ NUMERIC = ("processing_min", "waiting_min", "error_rate")
 META_KEYS = ("process_id", "name", "monthly_volume", "hourly_cost_rub", "description")
 MAX_ROWS = 200
 NUMBER_RE = re.compile(r"^[+-]?(\d+([.,]\d*)?|[.,]\d+)([eE][+-]?\d+)?$")
+STEP_PATH_RE = re.compile(r"^steps\[(\d+)\](?:\.([a-z_]+))?")
+_PROBE_META = {"process_id": "csv", "name": "csv", "monthly_volume": 1, "hourly_cost_rub": 0}
 
 
 def _delimiter(header_line):
@@ -98,6 +100,7 @@ def parse_csv(text, meta):
         return None, errors, {}
 
     steps = []
+    probe_rows = []  # (idx, line_no, step) — строки, из которых удалось собрать этап (плохие числа → 0)
     decimal_comma = False
     for idx, (line_no, row) in enumerate(data):
         if len(row) > len(header):
@@ -107,6 +110,7 @@ def parse_csv(text, meta):
             continue
         cells = {h: (row[i] if i < len(row) else "") for i, h in enumerate(header)}
         step = {}
+        bad_cells = set()
         for col in COLUMNS:
             if col not in cells:
                 continue
@@ -115,14 +119,16 @@ def parse_csv(text, meta):
                 if not raw.strip():
                     if col != "error_rate":
                         errors.append(make_error("csv.missing_value", f"rows[{idx}].{col}",
-                                                 f"Строка {line_no} файла: пустая ячейка {col}.",
+                                                 f"Строка {line_no} файла, колонка {col}: пустая ячейка.",
                                                  "Укажите число минут ≥ 0."))
+                        bad_cells.add(col)
                     continue
                 value = _number(raw)
                 if value is None:
                     errors.append(make_error("csv.not_a_number", f"rows[{idx}].{col}",
-                                             f"Строка {line_no} файла: {col} = «{short(raw, 40)}» — не число.",
+                                             f"Строка {line_no} файла, колонка {col}: «{short(raw, 40)}» — не число.",
                                              "Допустимы числа вида 12, 12.5 или 12,5; формулы не вычисляются."))
+                    bad_cells.add(col)
                     continue
                 if "," in raw:
                     decimal_comma = True
@@ -133,8 +139,11 @@ def parse_csv(text, meta):
             else:
                 step[col] = raw.strip()
         steps.append(step)
+        probe_rows.append((idx, line_no, step, bad_cells))
     if errors:
-        return None, errors, {}
+        # Ошибки ячеек не мешают проверить остальные поля строк: этапы с подставленным 0 вместо
+        # нераспознанных чисел проходят штатную валидацию, её ошибки дописываются с номером строки и колонкой.
+        return None, errors + _row_validation_errors(probe_rows), {}
     for i, step in enumerate(steps):
         step["next_steps"] = [steps[i + 1].get("step_id", "")] if i + 1 < len(steps) else []
     order = ("step_id", "name", "role", "action_type", "processing_min", "waiting_min", "error_rate",
@@ -142,5 +151,54 @@ def parse_csv(text, meta):
     steps = [{k: s[k] for k in order if k in s} for s in steps]
     process = {k: meta[k] for k in META_KEYS if k in meta}
     process["steps"] = steps
-    info = {"rows": len(steps), "delimiter": delim, "decimal_comma": decimal_comma}
+    info = {"rows": len(steps), "delimiter": delim, "decimal_comma": decimal_comma,
+            "line_numbers": [line_no for _, line_no, _, _ in probe_rows]}
     return process, [], info
+
+
+def _with_next_steps(steps):
+    out = []
+    for i, step in enumerate(steps):
+        nxt = [steps[i + 1].get("step_id", "")] if i + 1 < len(steps) else []
+        out.append(dict(step, next_steps=nxt))
+    return out
+
+
+def annotate_rows(errors, line_numbers):
+    """Ошибки валидации этапов (steps[i].поле) → в начале сообщения номер строки файла и колонка. Путь не меняется."""
+    out = []
+    for e in errors:
+        m = STEP_PATH_RE.match(e["path"])
+        if m and int(m.group(1)) < len(line_numbers):
+            col = m.group(2) if m.group(2) in COLUMNS else None
+            where = f"Строка {line_numbers[int(m.group(1))]} файла" + (f", колонка {col}" if col else "")
+            e = dict(e, message=f"{where}: {e['message']}")
+        out.append(e)
+    return out
+
+
+def _row_validation_errors(probe_rows):
+    """Штатная валидация этапов из строк с ошибками ячеек: остальные ошибки строк, пути rows[i].колонка."""
+    if not probe_rows:
+        return []
+    filled = []
+    for _, _, step, bad in probe_rows:
+        step = dict(step)
+        for col in bad:
+            step[col] = 0  # нейтральное значение: об этой ячейке уже сообщено
+        filled.append(step)
+    probe = dict(_PROBE_META, steps=_with_next_steps(filled))
+    errors, _ = validate_process(probe)
+    out = []
+    for e in errors:
+        m = STEP_PATH_RE.match(e["path"])
+        if not m or int(m.group(1)) >= len(probe_rows):
+            continue  # ошибки уровня процесса проверяются после исправления файла
+        idx, line_no, _, bad = probe_rows[int(m.group(1))]
+        col = m.group(2) if m.group(2) in COLUMNS else None
+        if col in bad:
+            continue
+        path = f"rows[{idx}]" + (f".{col}" if col else "")
+        where = f"Строка {line_no} файла" + (f", колонка {col}" if col else "")
+        out.append(dict(e, path=path, message=f"{where}: {e['message']}"))
+    return out

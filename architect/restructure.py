@@ -10,7 +10,8 @@ from copy import deepcopy
 
 from . import calc
 from .calc import CTX, D, ZERO
-from .catalog import ACTION_NAME, AUTOMATED_ROLES, LIMITS, POLICY_NAME, ROUTINE_ACTIONS
+from .catalog import (ACTION_NAME, AUTOMATED_ROLES, LIMITS, ROUTINE_ACTIONS, TINY_PROCESSING_MIN,
+                      policy_ru)
 from .validation import build_graph, finalize, make_error, make_warning, short, show, validate_process
 
 LABEL = "Вариант с изменённой структурой — дополнительная модель, отдельно от базового To-Be"
@@ -29,6 +30,7 @@ NEW_STEP_OPTIONAL = ("automation_policy", "processing_min", "waiting_min", "desc
 UPDATE_ALLOWED = ("name", "role", "action_type", "description")
 UPDATE_FORBIDDEN = ("automation_policy", "processing_min", "waiting_min", "step_id", "error_rate", "next_steps")
 CHECK_ACTIONS = ("rule_check", "data_lookup")
+_TIME_RU = {"processing_min": "активное время", "waiting_min": "ожидание"}
 
 
 class RestructureError(Exception):
@@ -60,7 +62,7 @@ def _nonblank(value):
 def _automated(step):
     role = step["role"].strip().lower()
     by_role = any(role == r or role.startswith(r + " ") or role.startswith(r + "-") for r in AUTOMATED_ROLES)
-    return by_role or D(step["processing_min"]) < 1
+    return by_role or D(step["processing_min"]) < TINY_PROCESSING_MIN
 
 
 def _check_step_object(step, path, what):
@@ -280,9 +282,10 @@ def _op_remove(i, op, state):
     if policy == "manual_only":
         raise RestructureError([_err(
             "restructure.manual_only_remove", f"operations[{i}].step_id",
-            f"Операция №{i + 1} (remove): этап {_label(step)} имеет политику manual_only — выполнение остаётся за человеком, "
-            "удалить его нельзя.",
-            "Этап manual_only можно только сохранить, перенести или объединить с другими этапами manual_only.")])
+            f"Операция №{i + 1} (remove): этап {_label(step)} имеет политику {policy_ru('manual_only')} — выполнение "
+            "остаётся за человеком, удалить его нельзя.",
+            "Этап, который выполняется только вручную, можно сохранить, перенести или объединить с другими этапами "
+            "той же политики.")])
     if len(state.steps) == 1:
         raise RestructureError([_err(
             "restructure.empty_result", f"operations[{i}]",
@@ -291,7 +294,7 @@ def _op_remove(i, op, state):
     if policy == "human_review":
         state.warnings.append(make_warning(
             "restructure.human_review_removed", f"operations[{i}]",
-            f"Удаляется контрольная точка: этап {_label(step)} с политикой human_review. Обоснование: "
+            f"Удаляется контрольная точка: этап {_label(step)} с политикой {policy_ru('human_review')}. Обоснование: "
             f"{short(op['justification'], 200)}"))
     del state.steps[idx]
     state.assumptions.append({
@@ -325,17 +328,19 @@ def _op_merge(i, op, state):
         other = [s for s in steps if s["automation_policy"] != "manual_only"]
         errors.append(_err(
             "restructure.manual_only_merge", f"{p}.step_ids",
-            f"Операция №{i + 1} (merge): этап {', '.join(_label(s) for s in manual)} с политикой manual_only нельзя "
-            f"растворить в объединении с этапами другой политики ({', '.join(_label(s) for s in other)}).",
-            "Объединять можно только manual_only с manual_only; результат остаётся manual_only."))
+            f"Операция №{i + 1} (merge): этап {', '.join(_label(s) for s in manual)} с политикой "
+            f"{policy_ru('manual_only')} нельзя растворить в объединении с этапами другой политики "
+            f"({', '.join(_label(s) for s in other)}).",
+            "Этапы, которые выполняются только вручную, объединяются только между собой; результат остаётся "
+            f"с политикой {policy_ru('manual_only')}."))
     strict = max(policies, key=lambda x: POLICY_RANK[x])
     policy = ns.get("automation_policy", strict)
     if policy in POLICY_RANK and POLICY_RANK[policy] < POLICY_RANK[strict]:
         errors.append(_err(
             "restructure.policy_weakened", f"{p}.new_step.automation_policy",
-            f"Операция №{i + 1} (merge): политика объединённого этапа «{policy}» мягче самой строгой из объединяемых "
-            f"(«{strict}» — {POLICY_NAME[strict]}). Ослаблять ограничения нельзя.",
-            f"Уберите automation_policy (будет «{strict}») или укажите не мягче «{strict}»."))
+            f"Операция №{i + 1} (merge): политика объединённого этапа {policy_ru(policy)} мягче самой строгой из "
+            f"объединяемых ({policy_ru(strict)}). Ослаблять ограничения нельзя.",
+            f"Не задавайте политику нового этапа (будет {policy_ru(strict)}) или укажите не мягче {policy_ru(strict)}."))
     if _is_str(ns["step_id"]):
         errors += _check_new_id(i, "new_step.step_id", ns["step_id"], state)
     sum_p = calc.dsum(D(s["processing_min"]) for s in steps)
@@ -365,24 +370,28 @@ def _op_merge(i, op, state):
         elif given > total:
             state.warnings.append(make_warning(
                 "restructure.merge_time_increased", f"{p}.new_step.{key}",
-                f"Объединённый этап {_label(new)}: {key} = {calc.ru(given)} больше суммы исходных ({calc.ru(total)})."))
+                f"Объединённый этап {_label(new)}: {_TIME_RU[key]} {calc.ru(given)} мин больше суммы исходных "
+                f"({calc.ru(total)} мин)."))
     if policy == "manual_only" and any(k == "processing_min" for k, _, _ in reduced):
         raise RestructureError([_err(
             "restructure.manual_only_processing_reduced", f"{p}.new_step.processing_min",
-            f"Операция №{i + 1} (merge): объединённый этап manual_only получает processing_min = {calc.ru(D(ns['processing_min']))} "
-            f"меньше суммы исходных ({calc.ru(sum_p)}). Сокращать активное время этапов manual_only нельзя.",
-            "Оставьте processing_min равным сумме исходных; ожидание можно менять с time_assumption.")])
+            f"Операция №{i + 1} (merge): у объединённого этапа с политикой {policy_ru('manual_only')} активное время "
+            f"{calc.ru(D(ns['processing_min']))} мин меньше суммы исходных ({calc.ru(sum_p)} мин). Сокращать активное "
+            "время этапов, которые выполняются только вручную, нельзя.",
+            "Оставьте активное время равным сумме исходных; ожидание можно сократить, если объяснить допущение.")])
     if reduced and not _nonblank(op.get("time_assumption")):
         raise RestructureError([_err(
             "restructure.missing_assumption", f"{p}.time_assumption",
             f"Операция №{i + 1} (merge): заданное время меньше суммы объединяемых этапов ("
-            + "; ".join(f"{k}: {calc.ru(g)} < {calc.ru(t)}" for k, t, g in reduced)
+            + "; ".join(f"{_TIME_RU[k]}: {calc.ru(g)} < {calc.ru(t)} мин" for k, t, g in reduced)
             + ") — сокращение без объяснения допущения не принимается.",
-            "Добавьте time_assumption с обоснованием или не задавайте времена (будут суммы исходных).")])
+            "Объясните, за счёт чего сократится время объединённого этапа (поле time_assumption), или не задавайте "
+            "времена — тогда будут суммы исходных.")])
     for key, total, given in reduced:
         state.assumptions.append({
             "code": "restructure.merge_time_reduced", "path": f"{p}.new_step.{key}",
-            "message": f"Объединённый этап {_label(new)}: {key} {calc.ru(total)} → {calc.ru(given)} — гипотеза пользователя: "
+            "message": f"Объединённый этап {_label(new)}: {_TIME_RU[key]} {calc.ru(total)} → {calc.ru(given)} мин — "
+                       "гипотеза пользователя: "
                        f"{short(op['time_assumption'], 300)}"})
     if not reduced:
         state.assumptions.append({
@@ -392,7 +401,7 @@ def _op_merge(i, op, state):
     if "error_rate" not in ns:
         state.warnings.append(make_warning(
             "restructure.merge_no_error_rate", f"{p}.new_step",
-            f"Объединённый этап {_label(new)}: error_rate не задан — доля ошибок не выводится из исходных этапов."))
+            f"Объединённый этап {_label(new)}: доля ошибок не задана — она не выводится из исходных этапов."))
     roles = sorted({s["role"] for s in steps})
     if len(roles) > 1:
         state.warnings.append(make_warning(
@@ -402,14 +411,15 @@ def _op_merge(i, op, state):
     if policy == "human_review" and any(pol != "human_review" for pol in policies):
         state.warnings.append(make_warning(
             "restructure.merge_review_extended", f"{p}.new_step.automation_policy",
-            f"Объединённый этап {_label(new)} получает политику human_review: проверка человеком распространяется на всю "
+            f"Объединённый этап {_label(new)} получает политику {policy_ru('human_review')}: проверка человеком "
+            "распространяется на всю "
             "объединённую работу."))
     leaves = [leaf for it in items for leaf in it["leaves"]]
     state.steps[positions[0]:positions[-1] + 1] = [
         {"step": new, "origin": "merged", "leaves": leaves, "moved": False, "updated": []}]
     state.used_ids.add(new["step_id"])
     return (f"Объединены этапы {', '.join(_label(s) for s in steps)} в этап {_label(new)}; "
-            f"политика «{policy}».")
+            f"политика {policy_ru(policy)}.")
 
 
 def _op_add(i, op, state):
@@ -438,7 +448,7 @@ def _op_add(i, op, state):
         "message": f"Добавленный этап {_label(new)}: времена ({calc.ru(new['processing_min'])} мин активно, "
                    f"{calc.ru(new['waiting_min'])} мин ожидания) заданы пользователем и увеличивают трудозатраты процесса."})
     where = "в начало процесса" if after is None else f"после этапа «{short(after, 30)}»"
-    return f"Добавлен этап {_label(new)} {where}, политика «{new['automation_policy']}»."
+    return f"Добавлен этап {_label(new)} {where}, политика {policy_ru(new['automation_policy'])}."
 
 
 def _op_move(i, op, state):
@@ -468,7 +478,8 @@ def _op_move(i, op, state):
         if step["automation_policy"] != "allow":
             state.warnings.append(make_warning(
                 "restructure.control_moved", f"operations[{i}]",
-                f"Перенесён этап {_label(step)} с политикой {step['automation_policy']}: проверьте, что контроль по-прежнему "
+                f"Перенесён этап {_label(step)} с политикой {policy_ru(step['automation_policy'])}: проверьте, что "
+                "контроль по-прежнему "
                 "стоит до действий, которые он должен контролировать."))
     where = "в начало процесса" if after is None else f"после этапа «{short(after, 30)}»"
     return f"Этап {_label(step)} перенесён {where} (позиция {idx + 1} → {pos + 1})."
@@ -606,7 +617,7 @@ def restructure(process, operations, comparison_context=None):
     before, after = _kpi(process, volume, rate), _kpi(new_process, volume, rate)
     assumptions = [{"code": "restructure.separate_model", "path": "$",
                     "message": "Перестройка — отдельная дополнительная модель: базовый To-Be (без изменения графа) и "
-                               "исходный As-Is не меняются. KPI посчитаны штатными формулами CALCULATION_RULES.md; "
+                               "исходный As-Is не меняются. Показатели посчитаны по тем же формулам, что и основной расчёт; "
                                "денежный показатель — условная валовая экономия трудозатрат, не ROI."}]
     assumptions += state.assumptions
     return {
@@ -668,24 +679,26 @@ def suggest(process):
         new_id = _unique_id(f"{a['step_id']}_{b['step_id']}", taken)
         taken.add(new_id)
         name = short(f"{a['name']} + {b['name']}", LIMITS["max_short_string"])
-        evidence = [f"{_label(s)}: исполнитель «{short(s['role'], 30)}», тип {ACTION_NAME[s['action_type']]}, "
-                    f"политика {s['automation_policy']}, {calc.ru(s['processing_min'])} мин работы, "
+        evidence = [f"{_label(s)}: исполнитель «{short(s['role'], 30)}», тип «{ACTION_NAME[s['action_type']]}», "
+                    f"политика {policy_ru(s['automation_policy'])}, {calc.ru(s['processing_min'])} мин работы, "
                     f"{calc.ru(s['waiting_min'])} мин ожидания" for s in (a, b)]
         reasons = []
         if rule_role:
-            reasons.append("соседние этапы одного исполнителя, оба с политикой allow и рутинного типа — "
+            reasons.append(f"соседние этапы одного исполнителя, оба с политикой {policy_ru('allow')} и рутинного типа — "
                            "передача работы между ними лишняя")
         if rule_checks:
             reasons.append("два подряд этапа проверки/поиска данных можно выполнять одной автоматической проверкой "
                            "по общему набору правил")
-        caveats = ["Предложение не применяется автоматически: отправьте operation в /restructure, чтобы увидеть вариант.",
-                   f"Время по умолчанию суммируется ({calc.ru(sum_p)} мин работы, {calc.ru(sum_w)} мин ожидания); "
-                   "сокращение ожидания за счёт устранения передачи — только гипотеза, её нужно задать явно "
-                   "через time_assumption.",
-                   "error_rate объединённого этапа не выводится из исходных — укажите его, если он измерен."]
+        caveats = ["Предложение не применяется само: примените его, чтобы увидеть вариант процесса и пересчёт показателей.",
+                   f"Время объединённого этапа по умолчанию — сумма исходных ({calc.ru(sum_p)} мин работы, "
+                   f"{calc.ru(sum_w)} мин ожидания), поэтому экономии в расчёте нет. Чтобы оценить эффект, задайте "
+                   "свою гипотезу по времени объединённого этапа с обоснованием (например, насколько сократится "
+                   "ожидание без передачи работы).",
+                   "Доля ошибок объединённого этапа не выводится из исходных — укажите её, если она измерена."]
         if strict != "allow":
-            caveats.append(f"Политика результата — {strict} (самая строгая из объединяемых): проверка человеком "
-                           "распространяется на всю объединённую работу.")
+            caveats.append(f"Политика результата — {policy_ru(strict)} (самая строгая из объединяемых): "
+                           + ("проверка человеком распространяется на всю объединённую работу." if strict == "human_review"
+                              else "вся объединённая работа выполняется человеком."))
         if not same_role:
             caveats.append(f"Исполнители различаются («{short(a['role'], 30)}» и «{short(b['role'], 30)}»): "
                            f"исполнитель нового этапа — «{short(role, 30)}», его нужно согласовать.")
@@ -713,11 +726,12 @@ def suggest(process):
                                if o is not s and set(o["step_ids"]) & set(s["step_ids"])]
     if suggestions:
         explanation = (f"Найдено предложений: {len(suggestions)}. Это кандидаты на объединение соседних этапов; "
-                       "удаление этапов не предлагается. Пересекающиеся предложения (conflicts_with) взаимоисключающие.")
+                       "удаление этапов не предлагается. Предложения, затрагивающие один и тот же этап, "
+                       "взаимоисключающие — применить можно только одно из них.")
     else:
         protected = sum(1 for s in steps if s["automation_policy"] != "allow")
         explanation = ("Структура не даёт оснований для перестройки: нет пар соседних этапов одного исполнителя с политикой "
-                       "allow и рутинным типом и нет двух подряд проверок по правилам, которые можно объединить "
+                       f"{policy_ru('allow')} и рутинным типом и нет двух подряд проверок по правилам, которые можно объединить "
                        f"(этапов под контролем человека: {protected} из {len(steps)}).")
     return {"label": LABEL, "suggestions": suggestions, "explanation": explanation,
             "note": "Предложения выведены правилами из данных процесса и не применяются автоматически."}

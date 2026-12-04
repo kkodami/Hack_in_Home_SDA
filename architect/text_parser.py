@@ -2,7 +2,7 @@
 
 Детерминированные правила: строки/предложения вида
 «Название — роль, 8 мин работа, 12 мин ожидание, ошибки 3%», объём «N заявок в месяц»,
-ставка «N ₽/час». Тип действия и политика — по таблице ключевых слов (политика по умолчанию
+ставка «N ₽/час» (в том числе в одной строке с «Процесс: …»). Тип действия и политика — по таблице ключевых слов (политика по умолчанию
 строже для согласований, экспертных решений и документов). Всё, чего в тексте нет, попадает
 в `unresolved`; времена не выдумываются: в черновике 0, в `unresolved` — `assumed: null`.
 """
@@ -58,11 +58,16 @@ _PERCENT = re.compile(rf"({_NUM})\s*%")
 _VOLUME = re.compile(
     r"(\d{1,3}(?:[   ]\d{3})+|\d+)\s*(?:[а-яё]+\s+){0,2}?(?:в|за|/)\s*месяц", re.I)
 _VOLUME_ALT = re.compile(r"(?:в|за)\s*месяц\s*[:—–-]?\s*(\d{1,3}(?:[   ]\d{3})+|\d+)", re.I)
+_MONEY = r"(\d{1,3}(?:[   ]\d{3})+(?:[.,]\d+)?|\d+(?:[.,]\d+)?)"
+_CURRENCY = r"(?:₽|руб(?:л[а-яё]*)?\.?|р\.)"
+# «1200 ₽/час», «1 200 ₽ в час», «1000 руб/ч», «1000 рублей за час».
 _RATE = re.compile(
-    r"(\d{1,3}(?:[   ]\d{3})+(?:[.,]\d+)?|\d+(?:[.,]\d+)?)\s*(?:₽|руб(?:л[а-я]*)?\.?|р\.)\s*"
-    r"(?:/|в|за)\s*(?:1\s*)?час", re.I)
-_RATE_ALT = re.compile(
-    r"(?:ставк\w*|стоимост\w*\s+часа)\s*[:—–-]?\s*(\d{1,3}(?:[   ]\d{3})+(?:[.,]\d+)?|\d+(?:[.,]\d+)?)",
+    _MONEY + r"\s*" + _CURRENCY + r"\s*(?:/|в|за)\s*(?:1\s*)?(?:час|ч(?![а-яёa-z]))", re.I)
+# «ставка 1200», «стоимость часа (работы) 1000».
+_RATE_ALT = re.compile(r"(?:ставк\w*|стоимост\w*\s+часа(?:\s+работы)?)\s*[:—–-]?\s*" + _MONEY, re.I)
+# «час работы стоит 1000 рублей», «час сотрудника обходится в 900 ₽».
+_RATE_VERB = re.compile(
+    r"(?<![а-яё])час(?:\s+[а-яё]+){0,2}?\s+(?:стоит|обходится(?:\s+в)?|оценивается\s+в)\s*[:—–-]?\s*" + _MONEY,
     re.I)
 _PROCESS_NAME = re.compile(r"^\s*(?:процесс|название процесса)\s*[:—–-]\s*(.+)$", re.I)
 _LIST_MARK = re.compile(r"^\s*(?:\d{1,2}\s*[.)]|[-•*–—])\s*")
@@ -208,11 +213,36 @@ def _role(line, name_part, after_dash):
     return None
 
 
+def _find_volume(text):
+    m = _VOLUME.search(text) or _VOLUME_ALT.search(text)
+    return to_number(m.group(1)) if m else None
+
+
+def _find_rate(text):
+    m = _RATE.search(text) or _RATE_VERB.search(text) or _RATE_ALT.search(text)
+    return to_number(m.group(1)) if m else None
+
+
+def _has_meta(text):
+    return _find_volume(text) is not None or _find_rate(text) is not None
+
+
 def _is_process_line(line):
-    low = line.lower()
-    has_meta = bool(_VOLUME.search(line) or _VOLUME_ALT.search(line) or _RATE.search(line) or _RATE_ALT.search(line))
-    has_time = bool(_TIME.search(line))
-    return has_meta and not has_time
+    return _has_meta(line) and not _TIME.search(line)
+
+
+_NAME_SPLIT = re.compile(r"\s*(?:,(?!\d)|;|\s[—–-]\s)\s*")
+
+
+def _process_name(raw):
+    """«Обработка заявки, 1000 заявок в месяц, ставка 1200 ₽/час» → «Обработка заявки» (объём и ставка — не имя)."""
+    kept = []
+    for part in _NAME_SPLIT.split(raw):
+        if _has_meta(part):
+            break
+        kept.append(part)
+    name = ", ".join(p for p in kept if p.strip()).strip(" .;:—–-")
+    return clip(name, MAX_SHORT) if name else None
 
 
 def _segments(text):
@@ -240,16 +270,14 @@ def parse_text(text, defaults=None):
     name = None
     step_lines = []
     for seg in _segments(text):
+        if volume is None:
+            volume = _find_volume(seg)
+        if rate is None:
+            rate = _find_rate(seg)
         m = _PROCESS_NAME.match(seg)
         if m and not _TIME.search(seg):
-            name = clip(m.group(1).strip(" ."), MAX_SHORT)
+            name = name or _process_name(m.group(1))
             continue
-        vm = _VOLUME.search(seg) or _VOLUME_ALT.search(seg)
-        if vm and volume is None:
-            volume = to_number(vm.group(1))
-        rm = _RATE.search(seg) or _RATE_ALT.search(seg)
-        if rm and rate is None:
-            rate = to_number(rm.group(1))
         if _is_process_line(seg):
             continue
         action, _, _ = classify(seg)

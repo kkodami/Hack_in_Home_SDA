@@ -157,6 +157,12 @@ TECHNOLOGIES = [
 ]
 TECHNOLOGY_BY_ID = {t["id"]: t for t in TECHNOLOGIES}
 
+
+def tech_ru(tech_id):
+    """Русское название технологии для текстов пользователю: «Правила, API и интеграции»."""
+    t = TECHNOLOGY_BY_ID.get(tech_id)
+    return f"«{t['name']}»" if t else f"«{tech_id}»"
+
 ACTION_TYPES = [
     {"id": "data_entry", "name": "Ввод данных", "description": "Перенос и ввод данных в систему."},
     {"id": "document_analysis", "name": "Анализ документов", "description": "Проверка полноты и содержания документов."},
@@ -179,6 +185,17 @@ POLICIES = [
      "description": "Выполнение остаётся за человеком; сокращение активного времени за счёт автоматизации недопустимо. Ожидание можно менять только организационной гипотезой."},
 ]
 POLICY_NAME = {p["id"]: p["name"] for p in POLICIES}
+
+
+def policy_ru(policy_id):
+    """Русское название политики для текстов пользователю: «только вручную»."""
+    name = POLICY_NAME.get(policy_id)
+    return f"«{name[:1].lower() + name[1:]}»" if name else f"«{policy_id}»"
+
+
+# Этап без роли-сервиса считается уже автоматизированным, если активное время меньше этого числа минут
+# и месячные трудозатраты этапа ниже high_monthly_hours (analysis._facts).
+TINY_PROCESSING_MIN = 1
 
 # Пороги анализа: значение по умолчанию, допустимый диапазон, смысл.
 SETTINGS = [

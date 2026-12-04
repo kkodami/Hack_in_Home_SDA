@@ -26,7 +26,7 @@ import httpx
 
 from . import analysis as engine
 from . import text_parser
-from .catalog import ACTION_TYPES, TECHNOLOGY_BY_ID
+from .catalog import ACTION_NAME, ACTION_TYPES, TECHNOLOGY_BY_ID, policy_ru
 from .validation import validate_process, validate_settings
 
 log = logging.getLogger("architect.llm")
@@ -77,10 +77,31 @@ FALLBACK_REASONS = {
 }
 
 
+EXPLAIN_DISCLOSURE_LLM = (
+    "Объяснение составлено генеративной моделью {model} только по фактам детерминированного движка анализа. "
+    "Модель не добавляет чисел и не принимает решений: ответ с числом, которого нет в расчёте движка, "
+    "отбрасывается и заменяется резервным пересказом. Рекомендации и эффекты определяет движок правил; "
+    "эффекты — гипотезы до пилота."
+)
+EXPLAIN_DISCLOSURE_FALLBACK = (
+    "Генеративная модель не использовалась: объяснение собрано по шаблону из фактов детерминированного "
+    "движка анализа. Оно не добавляет чисел и не принимает решений — рекомендации и эффекты определяет "
+    "движок правил; эффекты — гипотезы до пилота."
+)
+
+
 def disclosure(mode, model=None):
+    """Раскрытие для черновика процесса (/ai/text-to-process) и статуса слоя."""
     if mode == MODE_LLM:
         return DISCLOSURE_LLM.format(model=f"«{model}»" if model else "")
     return DISCLOSURE_FALLBACK
+
+
+def explain_disclosure(mode, model=None):
+    """Раскрытие для объяснения результатов (/ai/explain)."""
+    if mode == MODE_LLM:
+        return EXPLAIN_DISCLOSURE_LLM.format(model=f"«{model}»" if model else "")
+    return EXPLAIN_DISCLOSURE_FALLBACK
 
 
 # ------------------------------------------------------------------ конфигурация и клиент
@@ -402,18 +423,18 @@ def sanitize_draft(raw, text, defaults):
         if action not in ACTION_IDS:
             guess, _, _ = text_parser.classify(name + " " + (desc or ""))
             notes.append(f"Этап «{name}»: недопустимый тип действия от модели ({clip(action, 40)!s}) заменён "
-                         f"по ключевым словам на {guess or 'other'}.")
+                         f"по ключевым словам на «{ACTION_NAME[guess or 'other']}».")
             action = guess or "other"
             need(f"{base}.action_type", f"Этап «{name}»: подтвердите тип действия.", action)
 
         floor = text_parser.policy_floor(action, name, desc)
         policy = s.get("automation_policy")
         if policy not in POLICY_IDS:
-            notes.append(f"Этап «{name}»: недопустимая политика от модели заменена на {floor}.")
+            notes.append(f"Этап «{name}»: недопустимая политика от модели заменена на {policy_ru(floor)}.")
             policy = floor
         elif text_parser.POLICY_RANK[policy] < text_parser.POLICY_RANK[floor]:
-            notes.append(f"Этап «{name}»: политика {policy} мягче допустимой для этапа такого типа — "
-                         f"установлена {floor}. Ослабить политику может только человек при проверке черновика.")
+            notes.append(f"Этап «{name}»: политика {policy_ru(policy)} мягче допустимой для этапа такого типа — "
+                         f"установлена {policy_ru(floor)}. Ослабить политику может только человек при проверке черновика.")
             policy = floor
 
         step = {"step_id": f"s{i + 1}", "name": name, "role": role, "action_type": action}
@@ -581,6 +602,7 @@ EXPLAIN_SYSTEM_PROMPT = """Ты пересказываешь простым ру
 - Если ответа в переданных данных нет — так и скажи.
 - Эффекты — гипотезы до пилота, а не подтверждённый результат; деньги — условная валовая экономия трудозатрат, не ROI.
 - Не меняй рекомендации движка и не предлагай автоматизацию этапов с политикой manual_only.
+- Политики и технологии называй только по-русски, без машинных идентификаторов: allow — «автоматизация допустима», human_review — «только с проверкой человеком», manual_only — «только вручную»; технологию — её русским названием из факта «технология (название)» (например, «Правила, API и интеграции», а не rules_api). Типы действий — тоже по-русски (факт «тип действия (название)»).
 - До 1200 символов, без Markdown.
 
 Верни один JSON-объект: {"answer": "текст"}"""
@@ -625,7 +647,11 @@ def build_facts(process, result, step_id=None):
             _f(f"{p}.name", f"Этап {st['step_id']}: название", st["name"]),
             _f(f"{p}.role", f"Этап «{st['name']}»: роль", fx["role"]),
             _f(f"{p}.action_type", f"Этап «{st['name']}»: тип действия", fx["action_type"]),
+            _f(f"{p}.action_type_name", f"Этап «{st['name']}»: тип действия (название)",
+               ACTION_NAME.get(fx["action_type"], fx["action_type"])),
             _f(f"{p}.automation_policy", f"Этап «{st['name']}»: политика", fx["automation_policy"]),
+            _f(f"{p}.automation_policy_name", f"Этап «{st['name']}»: политика (название)",
+               policy_ru(fx["automation_policy"]).strip("«»")),
         ]
         for k in ("processing_min", "waiting_min", "error_rate", "active_share_pct", "waiting_share_pct",
                   "cycle_share_pct", "wait_to_work_ratio", "monthly_labor_hours", "monthly_labor_cost_rub",
@@ -744,7 +770,8 @@ def _step_brief(s):
 def _step_why(s):
     rec = s["recommendation"]
     tech = TECHNOLOGY_BY_ID.get(rec["technology"], {}).get("name", rec["technology"])
-    parts = [f"Этап «{s['name']}» ({s['step_id']}), политика {s['facts']['automation_policy']}: выбрано «{tech}».",
+    parts = [f"Этап «{s['name']}» ({s['step_id']}), политика {policy_ru(s['facts']['automation_policy'])}: "
+             f"выбрано «{tech}».",
              rec["rationale"]]
     alts = rec.get("alternatives_rejected") or []
     if alts:
@@ -804,7 +831,7 @@ def explain(process, provided_analysis=None, question=None, step_id=None, client
         return {"ok": True, "mode": MODE_FALLBACK, "model": None,
                 "fallback_reason": FALLBACK_REASONS.get(why) if why else None,
                 "answer": fallback_answer(process, result, question, step_id),
-                "grounded_facts": facts, "analysis_source": source, "disclosure": disclosure(MODE_FALLBACK)}
+                "grounded_facts": facts, "analysis_source": source, "disclosure": explain_disclosure(MODE_FALLBACK)}
 
     reason = None
     if client is None:
@@ -831,4 +858,5 @@ def explain(process, provided_analysis=None, question=None, step_id=None, client
     if ungrounded_numbers(answer, facts):
         return fallback("ungrounded_numbers")
     return {"ok": True, "mode": MODE_LLM, "model": client.model, "fallback_reason": None, "answer": answer,
-            "grounded_facts": facts, "analysis_source": source, "disclosure": disclosure(MODE_LLM, client.model)}
+            "grounded_facts": facts, "analysis_source": source,
+            "disclosure": explain_disclosure(MODE_LLM, client.model)}

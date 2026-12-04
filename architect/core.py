@@ -159,7 +159,7 @@ def analyze(process):
         elif signals and step["role"].strip().casefold() == "сервис":
             reason = "Этап уже выполняется сервисом; исследовать качество и задержки существующего решения."
         if step["automation_policy"] == "manual_only":
-            tech, reason = "manual", "Выполнение остаётся за человеком согласно manual_only."
+            tech, reason = "manual", "Выполнение остаётся за человеком согласно политике «только вручную»."
             limitation = "Сокращение очереди возможно только как отдельная организационная гипотеза."
         control = None
         if tech not in ("manual", "none") and (step["automation_policy"] == "human_review" or tech == "ocr_llm_human_review"):

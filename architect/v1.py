@@ -9,8 +9,10 @@ from fastapi.responses import JSONResponse
 from . import __version__, analysis, calc
 from .catalog import (ACTION_TYPES, CALCULATION_NOTES, DATA_DIR, ENGINE, FORMULAS, KEYWORDS, LIMITS, POLICIES,
                       SETTINGS, SIGNALS, TECHNOLOGIES, AUTOMATED_ROLES, DEFAULT_PROCESSING_FACTORS,
-                      WAITING_FACTOR_AUTOMATED, WAITING_FACTOR_MANUAL, DEFAULT_SETTINGS)
-from .importers import COLUMNS, parse_csv
+                      WAITING_FACTOR_AUTOMATED, WAITING_FACTOR_MANUAL, DEFAULT_SETTINGS, CUE_GROUPS_BY_TECHNOLOGY,
+                      FACTOR_BASIS, FACTOR_NOTE, KEYWORD_EXCLUSIONS, ROUTINE_ACTIONS, SMALL_EFFECT_HOURS_MULTIPLIER,
+                      TINY_PROCESSING_MIN, WAITING_BASIS_AUTOMATED, WAITING_BASIS_MANUAL, WAITING_BASIS_SERVICE)
+from .importers import COLUMNS, annotate_rows, parse_csv
 from .validation import (build_graph, finalize, make_error, short, summarize, validate_process, validate_scenario,
                          validate_settings)
 
@@ -226,13 +228,28 @@ def _meta():
         "signals": deepcopy(SIGNALS),
         "rules": {
             "automated_roles": list(AUTOMATED_ROLES),
-            "automated_if_processing_below_min": 1,
+            "automated_if_processing_below_min": TINY_PROCESSING_MIN,
+            "automated_rule": (
+                "Этап считается уже автоматизированным, если роль совпадает с одной из automated_roles (или начинается "
+                f"с неё через пробел или дефис), либо если активное время меньше {TINY_PROCESSING_MIN} мин и месячные "
+                "трудозатраты этапа ниже порога high_monthly_hours."),
+            "routine_action_types": list(ROUTINE_ACTIONS),
             "description_keywords": {k: list(v) for k, v in KEYWORDS.items()},
+            "description_keyword_exclusions": list(KEYWORD_EXCLUSIONS),
+            "keyword_groups_by_technology": {k: list(v) for k, v in CUE_GROUPS_BY_TECHNOLOGY.items()},
             "default_processing_factors": [
-                {"action_type": a, "technology": t, "factor": f} for (a, t), f in DEFAULT_PROCESSING_FACTORS.items()],
+                {"action_type": a, "technology": t, "factor": f, "basis": FACTOR_BASIS[(a, t)]}
+                for (a, t), f in DEFAULT_PROCESSING_FACTORS.items()],
+            "processing_factor_note": FACTOR_NOTE,
+            "small_effect_hours_multiplier": SMALL_EFFECT_HOURS_MULTIPLIER,
             "waiting_factor_automated": WAITING_FACTOR_AUTOMATED,
             "waiting_factor_manual": WAITING_FACTOR_MANUAL,
-            "waiting_factor_rule": "Множитель ожидания предлагается только при сигнале waiting_bottleneck, отдельным организационным допущением.",
+            "waiting_factor_basis": {"automated": WAITING_BASIS_AUTOMATED, "manual": WAITING_BASIS_MANUAL,
+                                     "service": WAITING_BASIS_SERVICE},
+            "waiting_factor_rule": (
+                f"Множитель ожидания предлагается только при сигнале waiting_bottleneck, отдельным организационным "
+                f"допущением: {WAITING_FACTOR_AUTOMATED}, если этап переводится на автоматическое выполнение "
+                f"(kind = automate), иначе {WAITING_FACTOR_MANUAL}."),
         },
         "formulas": deepcopy(FORMULAS),
         "calculation_notes": list(CALCULATION_NOTES),
@@ -370,8 +387,9 @@ async def import_csv(request: Request):
     process, errors, info = parse_csv(body["csv"], body["process"])
     if errors:
         raise ApiError(422, errors)
+    line_numbers = info.pop("line_numbers", [])
     p_errors, warnings = validate_process(process)
     if p_errors:
-        raise ApiError(422, p_errors)
+        raise ApiError(422, annotate_rows(p_errors, line_numbers))
     return {"ok": True, "process": process, "graph": build_graph(process), "summary": summarize(process),
             "warnings": warnings, "import": info}
