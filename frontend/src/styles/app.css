@@ -13,9 +13,9 @@
   --accent-strong: #0342e4;
   --accent-soft: #e9f0ff;
   --accent-line: #c3d5fb;
-  --wait: #c98a1b;
-  --wait-text: #8a5a06;
-  --wait-soft: #fbf3e2;
+  --wait: #3d86f5;
+  --wait-text: #0c54e6;
+  --wait-soft: #e9f0ff;
   --bad: #c2362b;
   --bad-soft: #fdeceb;
   --bad-line: #f0c6c2;
@@ -461,7 +461,7 @@ textarea.input {
 }
 .notice-warn {
   background: var(--wait-soft);
-  border-color: #ecd6aa;
+  border-color: #c3d5fb;
 }
 .notice-warn .notice-icon {
   color: var(--wait-text);
@@ -585,7 +585,7 @@ textarea.input {
 }
 .tag-hyp {
   color: var(--wait-text);
-  border-color: #ecd6aa;
+  border-color: #c3d5fb;
   background: var(--wait-soft);
 }
 .tag-ok {
@@ -1326,7 +1326,7 @@ textarea.input {
   background: var(--accent);
 }
 .lg-w {
-  background: repeating-linear-gradient(135deg, var(--wait) 0 2px, #f3e2c0 2px 4px);
+  background: repeating-linear-gradient(135deg, var(--wait) 0 2px, #d6e4fd 2px 4px);
   border: 1px solid var(--wait);
 }
 
@@ -1606,7 +1606,7 @@ textarea.input {
   flex: none;
 }
 .chip-sig.sev-high {
-  border-color: #e3c58f;
+  border-color: #c3d5fb;
   background: var(--wait-soft);
   color: var(--wait-text);
 }
@@ -1656,7 +1656,7 @@ textarea.input {
 }
 .tbar-w {
   height: 100%;
-  background: repeating-linear-gradient(135deg, var(--wait) 0 2px, #f3e2c0 2px 4.5px);
+  background: repeating-linear-gradient(135deg, var(--wait) 0 2px, #d6e4fd 2px 4.5px);
 }
 
 /* ---------- Мобильная цепочка ---------- */
@@ -1927,7 +1927,7 @@ textarea.input {
 }
 .kind-organizational {
   color: var(--wait-text);
-  border-color: #ecd6aa;
+  border-color: #c3d5fb;
   background: var(--wait-soft);
 }
 .kind-keep {
@@ -1953,7 +1953,7 @@ textarea.input {
   border-left-color: var(--wait);
 }
 .signal.sev-medium {
-  border-left-color: #e3c58f;
+  border-left-color: #c3d5fb;
 }
 .signal-title {
   font-weight: 500;
@@ -2007,9 +2007,9 @@ textarea.input {
 }
 .rb-hyp {
   padding: 8px 10px;
-  border: 1px dashed #dfc48f;
+  border: 1px dashed #c3d5fb;
   border-radius: var(--radius-xs);
-  background: #fffcf5;
+  background: #f5f8fe;
 }
 .risks {
   list-style: none;
@@ -2501,7 +2501,7 @@ textarea.input {
   flex: none;
 }
 .toast-warn svg {
-  color: #f0c46a;
+  color: #7fb0ff;
 }
 
 .print-report {
@@ -4316,7 +4316,7 @@ code {
   box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.16);
 }
 .ws-hero .dot-state.is-pending {
-  background: #ffd27a;
+  background: #a9c8ff;
 }
 .ws-hero .dot-state.is-bad {
   background: #ff9b90;
@@ -5194,7 +5194,7 @@ input[type='range']:disabled::-webkit-slider-thumb {
 }
 .notice-warn {
   background: var(--wait-soft);
-  border-color: #efd9ad;
+  border-color: #c3d5fb;
 }
 .notice-accent {
   background: var(--accent-soft);
@@ -5245,7 +5245,7 @@ input[type='range']:disabled::-webkit-slider-thumb {
   color: var(--accent-strong);
 }
 .ai-badge.is-fallback {
-  border-color: #efd9ad;
+  border-color: #c3d5fb;
   background: var(--wait-soft);
   color: var(--wait-text);
 }
@@ -5663,4 +5663,57 @@ select.input {
 }
 .sv-bar i {
   animation: none;
+}
+
+/* ---------- Карточка этапа: единая синяя гамма, метки без точек ---------- */
+.chip {
+  border: 0;
+  border-radius: 6px;
+  padding: 1px 8px;
+  background: #eef2f9;
+  color: var(--text-2);
+}
+.chip-quiet {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.chip-sig {
+  gap: 0;
+  background: #eef2f9;
+  color: var(--text-2);
+}
+.chip-sig::before {
+  display: none;
+}
+.chip-sig.sev-high {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+.chip-sig.sev-medium {
+  background: #eef2f9;
+  color: var(--text);
+}
+.chip-sig.sev-low {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--text-3);
+}
+.flag-bottleneck {
+  background: var(--accent);
+  border-radius: 6px;
+  padding: 1px 8px;
+}
+.gnode.is-bottleneck,
+.mcard.is-bottleneck {
+  border-color: var(--accent);
+  background: linear-gradient(180deg, #f3f7ff 0%, #ffffff 70%);
+  box-shadow: 0 6px 22px rgba(12, 84, 230, 0.12);
+}
+.gnode.is-bottleneck.is-selected,
+.mcard.is-bottleneck.is-selected {
+  box-shadow: 0 0 0 1.5px var(--accent), 0 8px 24px rgba(12, 84, 230, 0.16);
+}
+.tbar {
+  height: 6px;
+  border-radius: 999px;
 }
