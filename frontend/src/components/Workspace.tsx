@@ -4,7 +4,8 @@ import type { MetaView } from '../api/normalize';
 import type { AnalyzeResponse, ApiErrorItem, ApiWarning, Process, Scenario, Settings, ValidateProcessResponse } from '../api/types';
 import { useCalculate } from '../hooks/useCalculate';
 import { MOBILE_QUERY, useMediaQuery } from '../hooks/useMediaQuery';
-import { downloadJson, safeFileName } from '../lib/download';
+import { downloadJson, downloadText, safeFileName } from '../lib/download';
+import { buildReportMarkdown } from '../lib/reportMd';
 import { integer, money, plural } from '../lib/format';
 import {
   draftFromScenario,
@@ -227,6 +228,12 @@ export function Workspace({ source, process, validation, meta, sampleScenario, o
     downloadJson(full.scenario, safeFileName(`${process.process_id}_to_be`, 'json'));
   };
 
+  const exportReport = () => {
+    const text = buildReportMarkdown({ process, analysis, calc: calc.data, views, meta, scenarioName: draftCount ? draft.name : 'To-Be = As-Is' });
+    downloadText(text, safeFileName(`${process.process_id}_report`, 'md'));
+    flash('Отчёт сохранён файлом');
+  };
+
   const onLoadedScenario = (s: Scenario) => {
     setLoadOpen(false);
     setActiveVariant(null);
@@ -368,7 +375,11 @@ export function Workspace({ source, process, validation, meta, sampleScenario, o
           </button>
           <button type="button" className="btn btn-sm" onClick={() => window.print()}>
             <IconPrint />
-            <span>Отчёт</span>
+            <span>Отчёт PDF</span>
+          </button>
+          <button type="button" className="btn btn-sm" onClick={exportReport}>
+            <IconDownload />
+            <span>Отчёт файлом</span>
           </button>
         </div>
       </header>
