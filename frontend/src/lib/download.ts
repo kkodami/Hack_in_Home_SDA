@@ -10,7 +10,14 @@ export function safeFileName(base: string, ext: string): string {
 }
 
 export function downloadJson(data: unknown, name: string): void {
-  const blob = new Blob([JSON.stringify(data, null, 2) + '\n'], { type: 'application/json;charset=utf-8' });
+  downloadBlob(new Blob([JSON.stringify(data, null, 2) + '\n'], { type: 'application/json;charset=utf-8' }), name);
+}
+
+export function downloadText(text: string, name: string, type = 'text/markdown;charset=utf-8'): void {
+  downloadBlob(new Blob([text], { type }), name);
+}
+
+function downloadBlob(blob: Blob, name: string): void {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
