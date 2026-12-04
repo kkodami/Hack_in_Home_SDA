@@ -677,6 +677,15 @@ def _override_checks(i, o, step, where):
             FIELD_HINTS["human_control"]))
 
     # Предупреждения
+    if tech == "llm_assistant" and policy == "allow" and not o.get("human_control", "").strip():
+        # Правила организаторов требуют human_control только для human_review; отказ здесь отклонил бы корректный по
+        # их схеме сценарий. Но помощник на языковой модели по справочнику не принимает автономных решений —
+        # поэтому предупреждение, а не ошибка.
+        warnings.append(make_warning(
+            "warn.llm_assistant_without_human_control", f"step_overrides[{i}].human_control",
+            f"{where}: выбрана технология {tech_ru('llm_assistant')} без описания контроля человеком. Помощник на "
+            "языковой модели готовит черновик, а проверяет и утверждает результат человек; опишите, кто и как это "
+            "делает (поле human_control)."))
     for kind, title in (("processing", "активное время"), ("waiting", "ожидание")):
         orig, new = new_values[kind]
         if new > orig:

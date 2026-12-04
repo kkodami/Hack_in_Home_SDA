@@ -6,12 +6,13 @@ from copy import deepcopy
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
-from . import __version__, analysis, calc
+from . import __version__, analysis, calc, llm
 from .catalog import (ACTION_TYPES, CALCULATION_NOTES, DATA_DIR, ENGINE, FORMULAS, KEYWORDS, LIMITS, POLICIES,
                       SETTINGS, SIGNALS, TECHNOLOGIES, AUTOMATED_ROLES, DEFAULT_PROCESSING_FACTORS,
-                      WAITING_FACTOR_AUTOMATED, WAITING_FACTOR_MANUAL, DEFAULT_SETTINGS, CUE_GROUPS_BY_TECHNOLOGY,
+                      WAITING_FACTOR, WAITING_FACTOR_MANUAL, DEFAULT_SETTINGS, CUE_GROUPS_BY_TECHNOLOGY,
                       FACTOR_BASIS, FACTOR_NOTE, KEYWORD_EXCLUSIONS, ROUTINE_ACTIONS, SMALL_EFFECT_HOURS_MULTIPLIER,
-                      TINY_PROCESSING_MIN, WAITING_BASIS_AUTOMATED, WAITING_BASIS_MANUAL, WAITING_BASIS_SERVICE)
+                      TINY_PROCESSING_MIN, WAITING_BASIS_MANUAL, WAITING_BASIS_SERVICE, WAITING_NOT_FROM_TECHNOLOGY,
+                      HUMAN_ROLE_WORDS, HUMAN_ROLE_EXAMPLES, PROGRAM_RULES)
 from .importers import COLUMNS, annotate_rows, parse_csv
 from .validation import (build_graph, finalize, make_error, short, summarize, validate_process, validate_scenario,
                          validate_settings)
@@ -230,9 +231,14 @@ def _meta():
             "automated_roles": list(AUTOMATED_ROLES),
             "automated_if_processing_below_min": TINY_PROCESSING_MIN,
             "automated_rule": (
-                "Этап считается уже автоматизированным, если роль совпадает с одной из automated_roles (или начинается "
-                f"с неё через пробел или дефис), либо если активное время меньше {TINY_PROCESSING_MIN} мин и месячные "
-                "трудозатраты этапа ниже порога high_monthly_hours."),
+                "Этап считается уже автоматизированным, если роль (без учёта регистра, ё/е и вида тире) совпадает с "
+                "одним из слов automated_roles целиком или начинается с него и дальше идёт пояснение через пробел, "
+                "дефис, скобку или двоеточие («Сервис (скоринг)», «Сервис скоринга», «Чат-бот»), и в роли нет слова "
+                "из human_role_words («Service desk», «Сервис-менеджер», «Системный администратор» — люди); либо если "
+                f"активное время меньше {TINY_PROCESSING_MIN} мин и месячные трудозатраты этапа ниже порога "
+                "high_monthly_hours."),
+            "human_role_words": list(HUMAN_ROLE_WORDS),
+            "human_role_examples": list(HUMAN_ROLE_EXAMPLES),
             "routine_action_types": list(ROUTINE_ACTIONS),
             "description_keywords": {k: list(v) for k, v in KEYWORDS.items()},
             "description_keyword_exclusions": list(KEYWORD_EXCLUSIONS),
@@ -242,18 +248,29 @@ def _meta():
                 for (a, t), f in DEFAULT_PROCESSING_FACTORS.items()],
             "processing_factor_note": FACTOR_NOTE,
             "small_effect_hours_multiplier": SMALL_EFFECT_HOURS_MULTIPLIER,
-            "waiting_factor_automated": WAITING_FACTOR_AUTOMATED,
+            "waiting_factor": WAITING_FACTOR,
+            # Прежние ключи сохранены для совместимости интерфейса: значения теперь одинаковые.
+            "waiting_factor_automated": WAITING_FACTOR,
             "waiting_factor_manual": WAITING_FACTOR_MANUAL,
-            "waiting_factor_basis": {"automated": WAITING_BASIS_AUTOMATED, "manual": WAITING_BASIS_MANUAL,
+            "waiting_factor_basis": {"automated": WAITING_BASIS_MANUAL, "manual": WAITING_BASIS_MANUAL,
                                      "service": WAITING_BASIS_SERVICE},
             "waiting_factor_rule": (
-                f"Множитель ожидания предлагается только при сигнале waiting_bottleneck, отдельным организационным "
-                f"допущением: {WAITING_FACTOR_AUTOMATED}, если этап переводится на автоматическое выполнение "
-                f"(kind = automate), иначе {WAITING_FACTOR_MANUAL}."),
+                f"Множитель ожидания {WAITING_FACTOR} предлагается только при сигнале waiting_bottleneck, отдельным "
+                "организационным допущением с перечнем мер (регламент срока взятия в работу, очередь по приоритету, "
+                "окна согласования и т.п.) — одинаковый для любого вида рекомендации. "
+                f"{WAITING_NOT_FROM_TECHNOLOGY} (правило P15)."),
+            "implementation_program": dict(PROGRAM_RULES),
+            "implementation_program_rule": (
+                "Если одна технология предложена для ≥ min_steps_same_technology этапов, или для ≥ "
+                "min_share_same_technology_pct% этапов (при ≥ min_steps_for_share_rule этапах), или для ≥ "
+                "min_adjacent_same_technology соседних этапов подряд — анализ добавляет наблюдение: это одна программа "
+                "внедрения, эффект суммируется как гипотеза, начинать с start_with_top_n этапов с наибольшим вкладом "
+                "(поле implementation_priority)."),
         },
         "formulas": deepcopy(FORMULAS),
         "calculation_notes": list(CALCULATION_NOTES),
         "limits": dict(LIMITS),
+        "ai_limits": llm.limits_info(),
         "csv_columns": list(COLUMNS),
     }
 

@@ -342,15 +342,27 @@ class ExpertReviewTests(unittest.TestCase):
         self.assertIn("по событию", rec["rationale"])
         self.assertNotIn("SLA", rec["rationale"] + rec["effect_hypothesis"]["waiting_assumption"])
 
-    def test_waiting_factor_depends_on_who_executes(self):
+    def test_waiting_factor_does_not_depend_on_technology(self):
+        """P15: сокращение ожидания — отдельное организационное допущение; автоматизация его не увеличивает."""
         p = synthetic(2)
         p["steps"][0].update(role="Оператор", action_type="data_entry", automation_policy="allow", processing_min=10,
                              waiting_min=200, error_rate=0)
         p["steps"][0].pop("description", None)
         p["steps"][1].update(waiting_min=0, processing_min=1, error_rate=0)
-        rec = run(p)["steps"][0]["recommendation"]
-        self.assertEqual(rec["kind"], "automate")
-        self.assertEqual(rec["effect_hypothesis"]["waiting_factor"], 0.85)
+        automated = run(p)["steps"][0]["recommendation"]
+        self.assertEqual(automated["kind"], "automate")
+        q = deepcopy(p)
+        q["steps"][0]["automation_policy"] = "manual_only"
+        manual = run(q)["steps"][0]["recommendation"]
+        self.assertEqual(manual["kind"], "organizational")
+        for rec in (automated, manual):
+            eh = rec["effect_hypothesis"]
+            self.assertEqual(eh["waiting_factor"], 0.9)
+            self.assertIn("не следствие технологии", eh["waiting_assumption"])
+            self.assertIn("регламент срока взятия в работу", eh["waiting_assumption"])
+            self.assertIn("очередь по приоритету", eh["waiting_assumption"])
+            self.assertNotIn("без очереди к сотруднику", eh["waiting_assumption"])
+        self.assertIn("на ожидание она в этой гипотезе не влияет", automated["effect_hypothesis"]["waiting_assumption"])
 
     def test_distributed_waiting_observation(self):
         v04 = run(example("V04"))

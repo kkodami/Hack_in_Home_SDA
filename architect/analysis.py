@@ -9,13 +9,13 @@ from decimal import ROUND_UP, Decimal
 
 from . import calc
 from .calc import CTX, D, HUNDRED, SIXTY, ZERO, out, pct_ru, ru
-from .catalog import (TINY_PROCESSING_MIN, ACTION_NAME, AUTOMATED_ROLES, CUE_GROUPS_BY_TECHNOLOGY, DEFAULT_PROCESSING_FACTORS, ENGINE,
+from .catalog import (TINY_PROCESSING_MIN, ACTION_NAME, CUE_GROUPS_BY_TECHNOLOGY, DEFAULT_PROCESSING_FACTORS, ENGINE,
                       FACTOR_BASIS, FACTOR_NOTE, KEYWORD_EXCLUSIONS, KEYWORDS, ROUTINE_ACTIONS,
-                      SMALL_EFFECT_HOURS_MULTIPLIER, TECHNOLOGY_BY_ID, WAITING_BASIS_AUTOMATED, WAITING_BASIS_MANUAL,
-                      WAITING_BASIS_SERVICE,
-                      WAITING_FACTOR_AUTOMATED, WAITING_FACTOR_MANUAL)
+                      PROGRAM_RULES, SMALL_EFFECT_HOURS_MULTIPLIER, TECHNOLOGY_BY_ID, WAITING_BASIS_MANUAL,
+                      WAITING_BASIS_SERVICE, WAITING_FACTOR, WAITING_NOT_FROM_TECHNOLOGY, is_machine_role)
 
 MAX_TEXT = 2000
+SCENARIO_ID_MAX = 200
 SEVERITY_ORDER = {"high": 0, "medium": 1, "low": 2}
 HUMAN_CHECK_TECH = ("ocr_llm_human_review", "llm_assistant", "classic_ml")
 _WORD_START = r"(?<![0-9a-zа-яё])"
@@ -51,10 +51,6 @@ def _volume_phrase(volume):
     """«при 1 000 экземплярах в месяц», «при 1 экземпляре в месяц»."""
     word = "экземпляре" if volume % 10 == 1 and volume % 100 != 11 else "экземплярах"
     return f"при {ru(volume, 0)} {word} в месяц"
-
-
-def _role_automated(role_key):
-    return any(role_key == r or role_key.startswith(r + " ") or role_key.startswith(r + "-") for r in AUTOMATED_ROLES)
 
 
 def _cues(description):
@@ -99,7 +95,7 @@ def _facts(process, settings):
         p, w = D(s["processing_min"]), D(s["waiting_min"])
         hours = CTX.divide(CTX.multiply(volume, p), SIXTY)
         cost = CTX.divide(CTX.multiply(CTX.multiply(volume, p), rate), SIXTY)
-        if _role_automated(s["role"].strip().casefold()):
+        if is_machine_role(s["role"]):
             reason = "role"
         elif p < TINY_PROCESSING_MIN and hours < big_h:
             reason = "tiny_processing"  # ручной работы почти нет и объём не делает этап крупным
@@ -473,10 +469,11 @@ def _waiting_measures(f, action):
     if f["automated_reason"] == "role":
         return ["перевод запуска с пакетного расписания на обработку по событию",
                 "мониторинг очереди интеграции с оповещением о задержках"]
-    measures = ["SLA на взятие в работу", "напоминания исполнителю при приближении к сроку",
-                "замещение при отсутствии исполнителя", "приоритизация очереди по срочности"]
+    measures = ["регламент срока взятия в работу (SLA)", "напоминания исполнителю при приближении к сроку",
+                "замещение при отсутствии исполнителя", "очередь по приоритету срочности"]
     if action == "approval":
-        measures.append("передача на согласование полного комплекта с краткой сводкой, чтобы исключить возвраты")
+        measures += ["фиксированные окна согласования в течение дня",
+                     "передача на согласование полного комплекта с краткой сводкой, чтобы исключить возвраты"]
     return measures
 
 
@@ -686,19 +683,21 @@ def _recommend(f, signals, material, st, totals, process, main_bottleneck):
 
     # ---------------- ожидание: только при сигнале, отдельным допущением
     if waiting_sig:
-        tech_kind = rec["kind"] in ("automate", "assist")
-        auto_kind = rec["kind"] == "automate"
-        wf = D(str(WAITING_FACTOR_AUTOMATED if auto_kind else WAITING_FACTOR_MANUAL))
+        # P15: один организационный множитель независимо от технологии; меры перечисляются явно.
+        wf = D(str(WAITING_FACTOR))
         new_w = CTX.multiply(w, wf)
         measures = _waiting_measures(f, action)
-        basis = (WAITING_BASIS_AUTOMATED if auto_kind else
-                 WAITING_BASIS_SERVICE if f["automated_reason"] == "role" else WAITING_BASIS_MANUAL)
+        basis = WAITING_BASIS_SERVICE if f["automated_reason"] == "role" else WAITING_BASIS_MANUAL
+        tech_clause = ""
+        if rec["kind"] in ("automate", "assist"):
+            tech_clause = (f" Технология «{TECHNOLOGY_BY_ID[rec['technology']]['name']}» меняет только активное время; "
+                           "на ожидание она в этой гипотезе не влияет.")
         rec["effect_hypothesis"]["waiting_factor"] = float(wf)
         rec["effect_hypothesis"]["waiting_assumption"] = _clip(
-            f"Гипотеза: ожидание {ru(w)} → {ru(new_w)} мин (×{ru(wf)}). Основание: "
-            f"{basis}. Это изменение очереди, а не "
-            "автоматизация выполнения этапа; оно не следует из сокращения активной работы и подтверждается "
-            "отдельным замером времени в очереди до и после.")
+            f"Гипотеза: ожидание {ru(w)} → {ru(new_w)} мин (×{ru(wf)}) за счёт организационных мер: "
+            f"{', '.join(measures)}. Основание: {basis}. {WAITING_NOT_FROM_TECHNOLOGY}.{tech_clause} Это изменение "
+            "очереди, а не автоматизация выполнения этапа; оно не следует из сокращения активной работы и "
+            "подтверждается отдельным замером времени в очереди до и после.")
         if f["ratio"] is not None and f["ratio"] >= D(st["high_wait_to_work_ratio"]):
             relation = f" {_times(f['ratio'])} больше активной работы ({ru(p)} мин)"
             cause = "соотношение указывает на очередь к исполнителю, а не на трудоёмкость этапа; причину подтверждает замер"
@@ -856,7 +855,8 @@ def analyze(process, settings):
         overrides.append(_override(s, rec))
 
     scenario = {
-        "scenario_id": "SUGGESTED-" + process["process_id"],
+        # Лимит строк схемы — 200 символов: длинный process_id обрезается, иначе сценарий не пройдёт /calculate.
+        "scenario_id": ("SUGGESTED-" + process["process_id"])[:SCENARIO_ID_MAX],
         "process_id": process["process_id"],
         "name": "Предлагаемый сценарий по правилам анализа",
         "note": ("Сформирован правилами анализа. Все множители — гипотезы до пилота, а не измеренные эффекты; "
@@ -864,7 +864,8 @@ def analyze(process, settings):
         "step_overrides": overrides,
     }
     effect = calc.compute(process, scenario)
-    verdict = _verdict(process, steps_out, facts, totals, settings, effect)
+    priority = _implementation_priority(steps_out, totals)
+    verdict = _verdict(process, steps_out, facts, totals, settings, effect, priority)
     return {
         "engine": dict(ENGINE),
         "settings": dict(settings),
@@ -872,6 +873,7 @@ def analyze(process, settings):
         "steps": steps_out,
         "verdict": verdict,
         "suggested_scenario": scenario,
+        "implementation_priority": priority,
         "suggested_effect": {"to_be": effect["to_be"], "delta": effect["delta"],
                              "status": "hypothesis",
                              "note": "Расчёт по предлагаемому сценарию; все множители — гипотезы до пилота. "
@@ -879,7 +881,90 @@ def analyze(process, settings):
     }
 
 
-def _observations(steps_out, facts, totals, st):
+def _implementation_priority(steps_out, totals):
+    """Приоритет внедрения: этапы с технологией по вкладу в экономию и признаки одной программы внедрения."""
+    rules = PROGRAM_RULES
+    n = totals["n"]
+    tech_steps = [x for x in steps_out if x["recommendation"]["kind"] in ("automate", "assist")]
+    total = calc.dsum(D(str(x["recommendation"]["effect_hypothesis"]["gross_labor_saving_rub_per_month"]))
+                      for x in tech_steps) if tech_steps else ZERO
+    ranked = sorted(tech_steps, key=lambda x: (-D(str(x["recommendation"]["effect_hypothesis"]["gross_labor_saving_rub_per_month"])),
+                                               -D(str(x["recommendation"]["effect_hypothesis"]["monthly_labor_hours_saved"])),
+                                               x["index"]))
+    top_n = rules["start_with_top_n"]
+    items = []
+    for rank, x in enumerate(ranked, 1):
+        eh = x["recommendation"]["effect_hypothesis"]
+        rub = D(str(eh["gross_labor_saving_rub_per_month"]))
+        items.append({
+            "rank": rank, "step_id": x["step_id"], "name": x["name"],
+            "technology": x["recommendation"]["technology"],
+            "technology_name": TECHNOLOGY_BY_ID[x["recommendation"]["technology"]]["name"],
+            "monthly_labor_hours_saved": eh["monthly_labor_hours_saved"],
+            "gross_labor_saving_rub_per_month": eh["gross_labor_saving_rub_per_month"],
+            "share_of_saving_pct": out(CTX.multiply(CTX.divide(rub, total), HUNDRED), 2) if total > 0 else None,
+            "start_with": rank <= top_n,
+        })
+    programs = []
+    by_tech = {}
+    for x in tech_steps:
+        by_tech.setdefault(x["recommendation"]["technology"], []).append(x)
+    for tech, group in by_tech.items():
+        idx = sorted(x["index"] for x in group)
+        run = best = 1
+        for a, b in zip(idx, idx[1:]):
+            run = run + 1 if b == a + 1 else 1
+            best = max(best, run)
+        count = len(group)
+        share = CTX.multiply(CTX.divide(D(count), D(n)), HUNDRED)
+        reasons = []
+        if count >= rules["min_steps_same_technology"]:
+            reasons.append("many_steps")
+        if count >= rules["min_steps_for_share_rule"] and share >= rules["min_share_same_technology_pct"]:
+            reasons.append("large_share")
+        if best >= rules["min_adjacent_same_technology"]:
+            reasons.append("adjacent_chain")
+        if not reasons:
+            continue
+        saving = calc.dsum(D(str(x["recommendation"]["effect_hypothesis"]["gross_labor_saving_rub_per_month"])) for x in group)
+        programs.append({"technology": tech, "technology_name": TECHNOLOGY_BY_ID[tech]["name"],
+                         "step_ids": [x["step_id"] for x in sorted(group, key=lambda x: x["index"])],
+                         "steps_count": count, "share_of_steps_pct": out(share, 2), "longest_adjacent_run": best,
+                         "triggers": reasons, "gross_labor_saving_rub_per_month": out(saving, 2),
+                         # этапы программы с наибольшим вкладом (items уже упорядочены по вкладу)
+                         "start_with": [it["step_id"] for it in items if it["technology"] == tech][:top_n]})
+    return {
+        "status": "hypothesis",
+        "technology_steps": len(tech_steps),
+        "total_gross_labor_saving_rub_per_month": out(total, 2),
+        "start_with": [it["step_id"] for it in items[:top_n]],
+        "items": items,
+        "programs": programs,
+        "rules": dict(rules),
+        "note": ("Порядок — по вкладу этапа в условную валовую экономию трудозатрат (гипотеза до пилота). Эффекты этапов "
+                 "суммируются как гипотеза; начинать стоит с этапов с наибольшим вкладом и проверять множители замером."),
+    }
+
+
+def _program_observations(priority):
+    obs = []
+    for prog in priority["programs"]:
+        top = [it for it in priority["items"] if it["step_id"] in prog["start_with"]]
+        top_text = ", ".join(f"«{it['name']}» ({ru(D(str(it['gross_labor_saving_rub_per_month'])))} ₽/мес)" for it in top)
+        count = prog["steps_count"]
+        chain = (f", подряд до {prog['longest_adjacent_run']} {_plural(prog['longest_adjacent_run'], 'этапа', 'этапов', 'этапов')}"
+                 if "adjacent_chain" in prog["triggers"] else "")
+        obs.append(
+            f"Технология «{prog['technology_name']}» предложена для {count} "
+            f"{_plural(count, 'этапа', 'этапов', 'этапов')} ({ru(D(str(prog['share_of_steps_pct'])))}% этапов процесса{chain}). "
+            f"Это одна программа внедрения для цепочки этапов, а не {count} отдельных проектов: эффект по этапам "
+            f"({ru(D(str(prog['gross_labor_saving_rub_per_month'])))} ₽/мес условной валовой экономии до затрат на "
+            "внедрение) суммируется как гипотеза и подтверждается пилотом. Начинать стоит с 2–3 этапов с наибольшим "
+            f"вкладом в экономию: {top_text}.")
+    return obs
+
+
+def _observations(steps_out, facts, totals, st, priority=None):
     """Наблюдения уровня процесса: структура цикла, распределённое ожидание, ограничения политик."""
     obs = []
     n = totals["n"]
@@ -898,6 +983,8 @@ def _observations(steps_out, facts, totals, st):
         elif wshare >= 50 and material_wait and has_wait:
             obs.append(f"Ожидание — {ru(wshare)}% цикла ({ru(totals['w'])} из {ru(totals['c'])} мин): на срок исполнения "
                        "сильнее влияют меры по очереди, чем сокращение активной работы.")
+    if priority is not None:
+        obs.extend(_program_observations(priority))
     manual = sum(1 for f in facts if f["step"]["automation_policy"] == "manual_only")
     if manual == n and n > 1:
         obs.append(f"Все {n} этапов выполняются только вручную: технологии выполнения не применимы по политике, возможны только "
@@ -905,7 +992,7 @@ def _observations(steps_out, facts, totals, st):
     return obs
 
 
-def _verdict(process, steps_out, facts, totals, st, effect):
+def _verdict(process, steps_out, facts, totals, st, effect, priority=None):
     n = len(steps_out)
     flagged = [x for x in steps_out if x["signals"]]
     automated = sum(1 for f in facts if f["automated_reason"] == "role")
@@ -917,7 +1004,7 @@ def _verdict(process, steps_out, facts, totals, st, effect):
     else:
         err_text = "Доля ошибок не указана ни для одного этапа (нет данных — сигнал не оценивается)."
     hours_total = CTX.divide(CTX.multiply(totals["volume"], totals["p"]), SIXTY)
-    observations = _observations(steps_out, facts, totals, st)
+    observations = _observations(steps_out, facts, totals, st, priority)
     if not flagged:
         auto_text = ("все этапы выполняет сервис" if automated == n else
                      f"{automated} {_of_steps(n)} уже выполняет сервис" if automated else "автоматизированных этапов нет")

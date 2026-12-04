@@ -2,16 +2,17 @@
 
 Базовый To-Be по правилам организаторов граф не меняет; этот модуль — отдельный вариант с изменённой
 структурой. Операции применяются по порядку к копии процесса, исходный As-Is не меняется.
-Правила безопасности: политика automation_policy не ослабляется, этапы manual_only не удаляются и не
-растворяются в объединении с этапами другой политики, у каждой операции есть обоснование.
+Правила безопасности: политика automation_policy не ослабляется, этапы manual_only и human_review не удаляются,
+этапы manual_only не растворяются в объединении с этапами другой политики, исполнителя этапа manual_only/human_review
+нельзя заменить машинной ролью (is_machine_role), у каждой операции есть обоснование.
 Всё детерминировано: никаких random, времени и сети.
 """
 from copy import deepcopy
 
 from . import calc
 from .calc import CTX, D, ZERO
-from .catalog import (ACTION_NAME, AUTOMATED_ROLES, LIMITS, ROUTINE_ACTIONS, TINY_PROCESSING_MIN,
-                      policy_ru)
+from .catalog import (ACTION_NAME, LIMITS, ROUTINE_ACTIONS, TINY_PROCESSING_MIN,
+                      is_machine_role, policy_ru)
 from .validation import build_graph, finalize, make_error, make_warning, short, show, validate_process
 
 LABEL = "Вариант с изменённой структурой — дополнительная модель, отдельно от базового To-Be"
@@ -30,6 +31,7 @@ NEW_STEP_OPTIONAL = ("automation_policy", "processing_min", "waiting_min", "desc
 UPDATE_ALLOWED = ("name", "role", "action_type", "description")
 UPDATE_FORBIDDEN = ("automation_policy", "processing_min", "waiting_min", "step_id", "error_rate", "next_steps")
 CHECK_ACTIONS = ("rule_check", "data_lookup")
+PROTECTED_POLICIES = ("manual_only", "human_review")
 _TIME_RU = {"processing_min": "активное время", "waiting_min": "ожидание"}
 
 
@@ -60,9 +62,7 @@ def _nonblank(value):
 
 
 def _automated(step):
-    role = step["role"].strip().lower()
-    by_role = any(role == r or role.startswith(r + " ") or role.startswith(r + "-") for r in AUTOMATED_ROLES)
-    return by_role or D(step["processing_min"]) < TINY_PROCESSING_MIN
+    return is_machine_role(step["role"]) or D(step["processing_min"]) < TINY_PROCESSING_MIN
 
 
 def _check_step_object(step, path, what):
@@ -286,16 +286,18 @@ def _op_remove(i, op, state):
             "остаётся за человеком, удалить его нельзя.",
             "Этап, который выполняется только вручную, можно сохранить, перенести или объединить с другими этапами "
             "той же политики.")])
+    if policy == "human_review":
+        raise RestructureError([_err(
+            "restructure.human_review_remove", f"operations[{i}].step_id",
+            f"Операция №{i + 1} (remove): этап {_label(step)} имеет политику {policy_ru('human_review')} — это "
+            "контрольная точка: проверку человеком нельзя убрать перестройкой, а её время нельзя показывать как экономию.",
+            "Этап с проверкой человеком можно сохранить, перенести или объединить с соседним этапом — тогда проверка "
+            "распространится на всю объединённую работу.")])
     if len(state.steps) == 1:
         raise RestructureError([_err(
             "restructure.empty_result", f"operations[{i}]",
             f"Операция №{i + 1} (remove): после удаления {_label(step)} в процессе не останется ни одного этапа.",
             "В процессе должен остаться хотя бы один этап.")])
-    if policy == "human_review":
-        state.warnings.append(make_warning(
-            "restructure.human_review_removed", f"operations[{i}]",
-            f"Удаляется контрольная точка: этап {_label(step)} с политикой {policy_ru('human_review')}. Обоснование: "
-            f"{short(op['justification'], 200)}"))
     del state.steps[idx]
     state.assumptions.append({
         "code": "restructure.removed_work", "path": f"operations[{i}]",
@@ -341,6 +343,13 @@ def _op_merge(i, op, state):
             f"Операция №{i + 1} (merge): политика объединённого этапа {policy_ru(policy)} мягче самой строгой из "
             f"объединяемых ({policy_ru(strict)}). Ослаблять ограничения нельзя.",
             f"Не задавайте политику нового этапа (будет {policy_ru(strict)}) или укажите не мягче {policy_ru(strict)}."))
+    if (policy in PROTECTED_POLICIES and _is_str(ns.get("role")) and is_machine_role(ns["role"])
+            and not all(is_machine_role(s["role"]) for s in steps)):
+        errors.append(_err(
+            "restructure.protected_role_to_machine", f"{p}.new_step.role",
+            f"Операция №{i + 1} (merge): объединённый этап с политикой {policy_ru(policy)} нельзя отдать машинной роли "
+            f"«{short(ns['role'], 40)}» — работу, которую выполняет или проверяет человек, перестройка не автоматизирует.",
+            "Укажите исполнителя-человека; автоматизация с проверкой человеком оформляется в сценарии To-Be."))
     if _is_str(ns["step_id"]):
         errors += _check_new_id(i, "new_step.step_id", ns["step_id"], state)
     sum_p = calc.dsum(D(s["processing_min"]) for s in steps)
@@ -497,6 +506,15 @@ def _op_update(i, op, state):
     if errors:
         raise RestructureError(errors)
     before = item["step"]
+    new_role = op["fields"].get("role")
+    if (before["automation_policy"] in PROTECTED_POLICIES and new_role is not None and is_machine_role(new_role)
+            and not is_machine_role(before["role"])):
+        raise RestructureError([_err(
+            "restructure.protected_role_to_machine", f"operations[{i}].fields.role",
+            f"Операция №{i + 1} (update): у этапа {_label(before)} политика {policy_ru(before['automation_policy'])} — "
+            f"сменить исполнителя «{short(before['role'], 40)}» на машинную роль «{short(new_role, 40)}» нельзя: это "
+            "ослабило бы политику автоматизации в обход правил.",
+            "Оставьте исполнителя-человека; автоматизацию с проверкой человеком задайте в сценарии To-Be.")])
     changed = [k for k in UPDATE_ALLOWED if k in op["fields"] and before.get(k) != op["fields"][k]]
     if not changed:
         state.warnings.append(make_warning(

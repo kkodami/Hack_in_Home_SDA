@@ -29,6 +29,7 @@ def expected():
 
 def client():
     api.limiter.reset()
+    api.ai_limiter.reset()
     return TestClient(api.app)
 
 

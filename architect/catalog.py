@@ -2,6 +2,7 @@
 
 Всё, что использует движок анализа, раскрыто здесь и отдаётся через GET /api/v1/meta.
 """
+import re
 from pathlib import Path
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
@@ -245,7 +246,50 @@ SETTINGS = [
 DEFAULT_SETTINGS = {s["key"]: s["default"] for s in SETTINGS}
 SETTINGS_BY_KEY = {s["key"]: s for s in SETTINGS}
 
-AUTOMATED_ROLES = ("сервис", "система", "робот", "api", "автомат", "bot", "service", "system")
+# Роль «уже выполняет машина». Роль нормализуется (регистр, ё → е, дефисы и пробелы) и сравнивается со словарём
+# целиком: «Сервис», «Чат-бот», «API», или словарное слово с пояснением — «Сервис (скоринг)», «Сервис скоринга»,
+# «Робот — RPA». Прилагательные («Системный администратор», «Сервисный инженер») словарным словом не считаются.
+# Если в роли есть слово, обозначающее человека («Service desk», «Сервис-менеджер», «Менеджер сервиса»,
+# «System administrator»), роль считается человеческой. Одна функция is_machine_role — для анализа, перестройки
+# и разбора текста.
+AUTOMATED_ROLES = ("сервис", "система", "автоматически", "автомат", "робот", "бот", "чат-бот", "чатбот", "api",
+                   "скрипт", "rpa", "service", "system", "bot", "robot", "chatbot", "chat-bot", "script")
+HUMAN_ROLE_WORDS = ("менеджер", "manager", "администратор", "administrator", "admin", "аналитик", "analyst",
+                    "desk", "инженер", "engineer", "специалист", "specialist", "оператор", "operator", "сотрудник",
+                    "employee", "агент", "agent", "консультант", "consultant", "диспетчер", "dispatcher",
+                    "владелец", "owner", "архитектор", "architect", "разработчик", "developer", "руководитель",
+                    "сисадмин", "поддержк", "support", "дежурн", "эксперт", "expert", "инспектор", "контролер",
+                    "куратор", "координатор", "coordinator", "техник", "technician", "сопровожден")
+HUMAN_ROLE_EXAMPLES = ("Service desk", "Сервис-менеджер", "Менеджер сервиса", "System administrator",
+                       "Системный администратор", "Системный аналитик", "Сервисный инженер", "Администратор системы")
+_ROLE_TOKEN = re.compile(r"[0-9a-zа-я]+")
+
+
+def normalize_role(role):
+    """«  Чат—Бот » → «чат-бот»: регистр, ё → е, любые тире → дефис, пробелы вокруг дефиса и серии пробелов убраны."""
+    text = str(role or "").casefold().replace("ё", "е")
+    text = re.sub(r"[‐‑‒–—―−]", "-", text)
+    text = re.sub(r"\s*-\s*", "-", text)
+    return " ".join(text.split())
+
+
+def is_machine_role(role):
+    """True — этап по роли выполняет машина (сервис, система, робот, бот, API, скрипт). Единственное место правила."""
+    norm = normalize_role(role)
+    if not norm:
+        return False
+    tokens = _ROLE_TOKEN.findall(norm)
+    if any(t.startswith(h) for t in tokens for h in HUMAN_ROLE_WORDS):
+        return False
+    for word in AUTOMATED_ROLES:
+        if norm == word:
+            return True
+        if norm.startswith(word) and not norm[len(word)].isalnum():
+            # «Сервис (скоринг)», «Сервис скоринга», «Робот-RPA», «API: бюро»; но не «Системный…», «Ботаник».
+            return True
+    return False
+
+
 ROUTINE_ACTIONS = ("data_entry", "rule_check", "data_lookup", "notification", "reporting", "document_analysis")
 
 # Ключевые слова описания этапа — слабый уточняющий признак. Поиск без учёта регистра с начала слова
@@ -307,14 +351,27 @@ FACTOR_NOTE = ("Это стартовая гипотеза для пилота, 
                "до и после на пилотной выборке.")
 SMALL_EFFECT_HOURS_MULTIPLIER = 3  # экономия < 3 × min_monthly_hours — оговорка о малом эффекте
 
-WAITING_FACTOR_AUTOMATED = 0.85  # этап переводится на автоматическое выполнение (kind = automate)
-WAITING_FACTOR_MANUAL = 0.9      # исполнитель остаётся человеком (organizational и assist)
-WAITING_BASIS_MANUAL = ("−10% — осторожная оценка: SLA и напоминания сокращают простой до взятия в работу, "
-                        "но не меняют загрузку исполнителя, от которой зависит основная часть очереди")
+# Ожидание (P15 правил организаторов): уменьшение waiting_min — отдельное организационное допущение, одного факта
+# автоматизации для него недостаточно. Поэтому множитель один для любого вида рекомендации и от технологии не зависит.
+WAITING_FACTOR = 0.9
+WAITING_FACTOR_MANUAL = WAITING_FACTOR  # прежнее имя, оставлено для совместимости /meta
+WAITING_BASIS_MANUAL = ("−10% — осторожная оценка: регламент срока взятия в работу, напоминания и приоритизация очереди "
+                        "сокращают простой до взятия в работу, но не меняют загрузку исполнителя, от которой зависит "
+                        "основная часть очереди")
 WAITING_BASIS_SERVICE = ("−10% — осторожная оценка: запуск по событию вместо пакетного расписания сокращает простой, "
                          "но частота пакетов и очередь смежных систем во входных данных не указаны")
-WAITING_BASIS_AUTOMATED = ("−15%: основную массу экземпляров система обрабатывает без очереди к сотруднику, но "
-                           "исключения по-прежнему ждут взятия в работу; оценка намеренно осторожная")
+WAITING_NOT_FROM_TECHNOLOGY = ("Это отдельная организационная гипотеза, а не следствие технологии: внедрение технологии "
+                               "само по себе ожидание не сокращает, множитель ожидания одинаков для любой рекомендации")
+
+# Программа внедрения: когда одна технология предложена для многих этапов, это одна программа для цепочки, а не N
+# отдельных проектов. Пороги — для наблюдения уровня процесса и поля implementation_priority анализа.
+PROGRAM_RULES = {
+    "min_steps_same_technology": 8,
+    "min_share_same_technology_pct": 60,
+    "min_steps_for_share_rule": 3,
+    "min_adjacent_same_technology": 4,
+    "start_with_top_n": 3,
+}
 
 SIGNALS = [
     {"code": "routine_manual_work", "title": "Рутинная ручная работа",

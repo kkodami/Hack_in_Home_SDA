@@ -219,10 +219,15 @@ def test_meta_matches_catalog():
     factors = {(f["action_type"], f["technology"]): (f["factor"], f["basis"]) for f in rules["default_processing_factors"]}
     assert factors == {k: (v, catalog.FACTOR_BASIS[k]) for k, v in catalog.DEFAULT_PROCESSING_FACTORS.items()}
     assert rules["small_effect_hours_multiplier"] == catalog.SMALL_EFFECT_HOURS_MULTIPLIER
-    assert rules["waiting_factor_automated"] == catalog.WAITING_FACTOR_AUTOMATED
-    assert rules["waiting_factor_manual"] == catalog.WAITING_FACTOR_MANUAL
+    # P15: один организационный множитель ожидания; прежние ключи сохранены с тем же значением.
+    assert rules["waiting_factor"] == catalog.WAITING_FACTOR == 0.9
+    assert rules["waiting_factor_automated"] == rules["waiting_factor_manual"] == catalog.WAITING_FACTOR
     assert rules["waiting_factor_basis"]["manual"] == catalog.WAITING_BASIS_MANUAL
-    assert str(catalog.WAITING_FACTOR_AUTOMATED) in rules["waiting_factor_rule"]
+    assert rules["waiting_factor_basis"]["automated"] == catalog.WAITING_BASIS_MANUAL
+    assert str(catalog.WAITING_FACTOR) in rules["waiting_factor_rule"]
+    assert not hasattr(catalog, "WAITING_FACTOR_AUTOMATED") and not hasattr(catalog, "WAITING_BASIS_AUTOMATED")
+    assert rules["human_role_words"] == list(catalog.HUMAN_ROLE_WORDS)
+    assert rules["implementation_program"] == catalog.PROGRAM_RULES
 
 
 # ------------------------------------------------------------------ 8. схема + политики вместе

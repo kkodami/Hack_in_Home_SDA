@@ -13,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.datastructures import MutableHeaders
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import __version__
+from . import __version__, llm
 from .catalog import LIMITS, STATIC_DIR
 from .routes_ai import router as ai_router
 from .routes_extra import router as extra_router
@@ -84,6 +84,9 @@ class RateLimiter:
 
 
 limiter = RateLimiter(_env_int("RATE_LIMIT_PER_MINUTE", 120))
+# Дорогие маршруты генеративной модели — отдельный строгий лимит на IP (поверх общего). GET /ai/status не входит.
+AI_LIMITED_PATHS = ("/api/v1/ai/text-to-process", "/api/v1/ai/explain")
+ai_limiter = RateLimiter(llm.AI_RATE_LIMIT_PER_MINUTE)
 
 
 def _error_body(code, message, hint=None):
@@ -145,9 +148,10 @@ class SecurityHeadersMiddleware:
 class RequestLimitsMiddleware:
     """Лимит частоты для /api (по IP) и лимит тела до разбора — по Content-Length и по факту (chunked)."""
 
-    def __init__(self, app, max_body=MAX_BODY_BYTES, rate_limiter=None):
+    def __init__(self, app, max_body=MAX_BODY_BYTES, rate_limiter=None, ai_rate_limiter=None):
         self.app, self.max_body = app, max_body
         self.limiter = rate_limiter or limiter
+        self.ai_limiter = ai_rate_limiter or ai_limiter
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
@@ -162,6 +166,16 @@ class RequestLimitsMiddleware:
                     "request.rate_limited", f"Слишком много запросов: не более {self.limiter.limit} в минуту с одного адреса.",
                     f"Повторите через {retry} с."), [("retry-after", str(retry))])
                 return
+            if path.rstrip("/") in AI_LIMITED_PATHS:
+                retry = self.ai_limiter.hit(client[0])
+                if retry is not None:
+                    await _send_json(send, 429, _error_body(
+                        "request.rate_limited",
+                        f"Слишком много запросов к функциям генеративной модели: не более {self.ai_limiter.limit} в "
+                        "минуту с одного адреса.",
+                        f"Повторите через {retry} с. Основной анализ (/analyze, /calculate) этим лимитом не ограничен."),
+                        [("retry-after", str(retry))])
+                    return
         if method not in ("POST", "PUT", "PATCH", "DELETE"):
             await self.app(scope, receive, send)
             return
@@ -243,6 +257,10 @@ def _load_dotenv(path=None):
 
 
 _load_dotenv()
+# Лимиты читаются после .env: модули импортированы раньше, чем он загружен.
+limiter.limit = _env_int("RATE_LIMIT_PER_MINUTE", 120)
+llm.configure_from_env()
+ai_limiter.limit = llm.AI_RATE_LIMIT_PER_MINUTE
 
 
 def _allowed_origins():

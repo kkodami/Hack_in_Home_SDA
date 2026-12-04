@@ -9,6 +9,8 @@
 import re
 from decimal import Decimal, InvalidOperation
 
+from .catalog import is_machine_role
+
 MAX_SHORT = 200
 MAX_LONG = 2000
 MAX_STEPS = 30
@@ -47,18 +49,27 @@ ROLE_WORDS = [
     ("сервис", "Сервис"), ("систем", "Сервис"), ("робот", "Сервис"), ("автоматически", "Сервис"),
 ]
 
+# В строке без явной роли машинным исполнителем считаются только эти слова («выполняется автоматически»).
+LINE_MACHINE_KEYS = ("робот", "автоматически")
+
 WAIT_WORDS = ("ожидани", "ожида", "очеред", "ждёт", "ждет", "ждут", "простой", "пауз", "лежит")
 WORK_WORDS = ("работ", "обработк", "активн", "выполнен", "занимает", "трудоёмк", "трудоемк")
 ERROR_WORDS = ("ошиб", "брак", "возврат", "доработк")
 
-_NUM = r"\d+(?:[.,]\d+)?"
-_HOURS_MIN = re.compile(rf"({_NUM})\s*(?:ч|час(?:а|ов)?)\.?\s+(\d+)\s*(?:мин(?:ут[аы]?)?)\.?", re.I)
+# Защита от квадратичного перебора (отказ в обслуживании): цепочки цифр длиннее 12 знаков вырезаются до
+# разбора (prepare), группы разрядов «1 000 000» ограничены четырьмя, числа начинаются только с начала цепочки.
+_LONG_DIGITS = re.compile(r"\d{13,}")
+_HSPACE = re.compile(r"[^\S\r\n]+")
+_START = r"(?<!\d)(?<!\d[.,])"  # число начинается только с начала цепочки цифр, не с её середины или дробной части
+_NUM = _START + r"\d{1,12}(?:[.,]\d{1,12})?"
+_GROUPED = r"\d{1,3}(?:[   ]\d{3}){1,4}"
+_HOURS_MIN = re.compile(rf"({_NUM})\s*(?:ч|час(?:а|ов)?)\.?\s+(\d{{1,12}})\s*(?:мин(?:ут[аы]?)?)\.?", re.I)
 _TIME = re.compile(rf"({_NUM})\s*(мин(?:ут[аы]?)?|ч(?:ас(?:а|ов)?)?)(?![а-яёa-z])\.?", re.I)
 _PERCENT = re.compile(rf"({_NUM})\s*%")
 _VOLUME = re.compile(
-    r"(\d{1,3}(?:[   ]\d{3})+|\d+)\s*(?:[а-яё]+\s+){0,2}?(?:в|за|/)\s*месяц", re.I)
-_VOLUME_ALT = re.compile(r"(?:в|за)\s*месяц\s*[:—–-]?\s*(\d{1,3}(?:[   ]\d{3})+|\d+)", re.I)
-_MONEY = r"(\d{1,3}(?:[   ]\d{3})+(?:[.,]\d+)?|\d+(?:[.,]\d+)?)"
+    _START + r"(" + _GROUPED + r"|\d{1,12})\s*(?:[а-яё]+\s+){0,2}?(?:в|за|/)\s*месяц", re.I)
+_VOLUME_ALT = re.compile(r"(?:в|за)\s*месяц\s*[:—–-]?\s*(" + _GROUPED + r"|\d{1,12})", re.I)
+_MONEY = _START + r"(" + _GROUPED + r"(?:[.,]\d{1,12})?|\d{1,12}(?:[.,]\d{1,12})?)"
 _CURRENCY = r"(?:₽|руб(?:л[а-яё]*)?\.?|р\.)"
 # «1200 ₽/час», «1 200 ₽ в час», «1000 руб/ч», «1000 рублей за час».
 _RATE = re.compile(
@@ -73,7 +84,7 @@ _PROCESS_NAME = re.compile(r"^\s*(?:процесс|название процес
 _LIST_MARK = re.compile(r"^\s*(?:\d{1,2}\s*[.)]|[-•*–—])\s*")
 _INLINE_ENUM = re.compile(r"\s(?=\d{1,2}[.)]\s)")
 _LEAD_WORDS = re.compile(r"^(?:сначала|потом|затем|далее|после этого|в конце|наконец)[,\s]+", re.I)
-_DASH_SPLIT = re.compile(r"\s+[—–-]\s+|:\s+")
+_DASH_SPLIT = re.compile(r"(?<!\s)\s+[—–-]\s+|:\s+")
 
 
 def clip(text, limit):
@@ -91,6 +102,13 @@ def to_number(raw):
     if value == value.to_integral_value():
         return int(value)
     return float(value)
+
+
+def prepare(text):
+    """Нормализация перед разбором: цепочки из 13+ цифр (значений такого размера в процессе не бывает) вырезаются,
+    пробельные серии внутри строки схлопываются в один пробел. Так все шаблоны работают за линейное время."""
+    text = _LONG_DIGITS.sub(" ", str(text))
+    return _HSPACE.sub(" ", text)
 
 
 def classify(text):
@@ -200,14 +218,15 @@ def _role(line, name_part, after_dash):
     if after_dash:
         cand = re.split(r",|\d", after_dash, maxsplit=1)[0].strip(" .;:—–-")
         if cand and len(cand) <= 60 and not any(w in cand.lower() for w in WAIT_WORDS + WORK_WORDS + ERROR_WORDS):
+            if is_machine_role(cand):
+                return "Сервис"
             low = cand.lower()
-            for key, role in ROLE_WORDS:
-                if low.startswith(key):
-                    return role if role == "Сервис" else clip(cand[:1].upper() + cand[1:], MAX_SHORT)
-            if len(cand.split()) <= 3:
+            if any(low.startswith(key) for key, _ in ROLE_WORDS) or len(cand.split()) <= 3:
                 return clip(cand[:1].upper() + cand[1:], MAX_SHORT)
     low = line.lower()
     for key, role in ROLE_WORDS:
+        if role == "Сервис" and key not in LINE_MACHINE_KEYS:
+            continue  # «ввод в систему», «через сервис» — не исполнитель: такая роль берётся только после тире
         if re.search(r"(?<![а-яё])" + re.escape(key), low):
             return role
     return None
@@ -231,7 +250,7 @@ def _is_process_line(line):
     return _has_meta(line) and not _TIME.search(line)
 
 
-_NAME_SPLIT = re.compile(r"\s*(?:,(?!\d)|;|\s[—–-]\s)\s*")
+_NAME_SPLIT = re.compile(r"(?<!\s)\s*(?:,(?!\d)|;|\s[—–-]\s)\s*")
 
 
 def _process_name(raw):
@@ -257,9 +276,21 @@ def _segments(text):
     return [_LIST_MARK.sub("", ln).strip() for ln in lines if _LIST_MARK.sub("", ln).strip()]
 
 
+def source_segments(text):
+    """Строки-кандидаты этапов исходного текста (та же разбивка, что у резервного разбора)."""
+    return _segments(prepare(text))
+
+
+def segment_name(line):
+    """Название этапа из строки «Название — роль, …» (часть до тире или двоеточия)."""
+    parts = _DASH_SPLIT.split(line, maxsplit=1)
+    return parts[0] if len(parts) > 1 else re.split(r",|\d", line, maxsplit=1)[0]
+
+
 def parse_text(text, defaults=None):
     """Текст → (draft, unresolved, notes). Детерминированно, без сети."""
     defaults = defaults or {}
+    text = prepare(text)
     unresolved = []
     notes = []
 

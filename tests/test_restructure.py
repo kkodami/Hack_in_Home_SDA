@@ -268,12 +268,52 @@ def test_merge_takes_strictest_policy_and_forbids_weakening():
     assert data["process"]["steps"][1]["automation_policy"] == "manual_only"
 
 
-def test_remove_human_review_requires_justification_and_warns():
+def test_remove_human_review_is_forbidden_like_manual_only():
+    """Проверку человеком нельзя убрать перестройкой и показать её время как экономию."""
     errs = fail(proc(), [remove("s2", "   ")])
     assert codes(errs) == ["restructure.missing_justification"]
-    data = ok(proc(), [remove("s2", "Комплект проверяется на входе системой")])
-    w = [w for w in data["warnings"] if w["code"] == "restructure.human_review_removed"]
-    assert len(w) == 1 and "контрольная точка" in w[0]["message"]
+    errs = fail(proc(), [remove("s2", "Комплект проверяется на входе системой")])
+    assert codes(errs) == ["restructure.human_review_remove"]
+    assert "проверку человеком нельзя убрать" in errs[0]["message"]
+    assert errs[0]["path"] == "operations[0].step_id"
+
+
+def _update(sid, **fields):
+    return {"op": "update", "step_id": sid, "fields": fields, "justification": "Смена исполнителя"}
+
+
+@pytest.mark.parametrize("sid,role", [("s2", "Сервис"), ("s4", "Сервис (скоринг)"), ("s5", "Чат-бот"),
+                                      ("s4", "Робот"), ("s2", "API")])
+def test_update_cannot_hand_protected_step_to_machine(sid, role):
+    errs = fail(proc(), [_update(sid, role=role)])
+    assert codes(errs) == ["restructure.protected_role_to_machine"]
+    assert errs[0]["path"] == "operations[0].fields.role"
+
+
+@pytest.mark.parametrize("role", ["Service desk", "Сервис-менеджер", "Системный администратор", "Эксперт"])
+def test_update_protected_step_to_human_role_allowed(role):
+    data = ok(proc(), [_update("s4", role=role)])
+    step = next(s for s in data["process"]["steps"] if s["step_id"] == "s4")
+    assert step["role"] == role and step["automation_policy"] == "manual_only"
+
+
+def test_update_allow_step_to_machine_role_allowed_and_policy_untouchable():
+    data = ok(proc(), [_update("s1", role="Сервис")])
+    assert data["process"]["steps"][0]["role"] == "Сервис"
+    errs = fail(proc(), [_update("s4", automation_policy="allow")])
+    assert codes(errs) == ["restructure.update_forbidden_field"]
+
+
+def test_merge_keeps_strictest_policy_and_protected_role():
+    data = ok(proc(), [merge(["s2", "s3"])])
+    merged = next(s for s in data["process"]["steps"] if s["step_id"] == "m1")
+    assert merged["automation_policy"] == "human_review"
+    errs = fail(proc(), [merge(["s2", "s3"], automation_policy="allow")])
+    assert "restructure.policy_weakened" in codes(errs)
+    errs = fail(proc(), [merge(["s2", "s3"], role="Сервис")])
+    assert "restructure.protected_role_to_machine" in codes(errs)
+    errs = fail(proc(), [merge(["s4", "s5"], role="Робот", action_type="approval")])
+    assert "restructure.protected_role_to_machine" in codes(errs)
 
 
 @pytest.mark.parametrize("op", [
