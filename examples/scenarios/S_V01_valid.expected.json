@@ -1,0 +1,25 @@
+{
+  "scenario_id": "S-V01-1",
+  "comparison_context": {
+    "monthly_volume": 1200,
+    "hourly_cost_rub": 1300
+  },
+  "as_is": {
+    "active_minutes": 145.0,
+    "waiting_minutes": 640.0,
+    "cycle_minutes": 785.0,
+    "monthly_labor_hours": 2900.0,
+    "monthly_labor_cost_rub": 3770000.0
+  },
+  "to_be": {
+    "active_minutes": 94.7,
+    "waiting_minutes": 574.5,
+    "cycle_minutes": 669.2,
+    "monthly_labor_hours": 1894.0,
+    "monthly_labor_cost_rub": 2462200.0
+  },
+  "monthly_labor_hours_saved": 1006.0,
+  "gross_labor_saving_rub_per_month": 1307800.0,
+  "tolerance": 0.01,
+  "note": "Показатели посчитаны при comparison_context (1200 в месяц, 1300 руб/ч) для As-Is и To-Be одновременно."
+}

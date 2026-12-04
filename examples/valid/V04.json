@@ -1,0 +1,397 @@
+{
+  "process_id": "V04",
+  "name": "Длинный процесс оформления продукта (30 шагов)",
+  "description": "Вымышленный пример: максимально допустимое схемой число шагов.",
+  "monthly_volume": 800,
+  "hourly_cost_rub": 950,
+  "steps": [
+    {
+      "step_id": "s1",
+      "name": "Приём заявления",
+      "role": "Операционист",
+      "action_type": "data_entry",
+      "processing_min": 10,
+      "waiting_min": 18,
+      "error_rate": 0.03,
+      "automation_policy": "allow",
+      "next_steps": [
+        "s2"
+      ]
+    },
+    {
+      "step_id": "s2",
+      "name": "Проверка паспортных данных",
+      "role": "Операционист",
+      "action_type": "rule_check",
+      "processing_min": 17,
+      "waiting_min": 31,
+      "error_rate": 0.06,
+      "automation_policy": "allow",
+      "next_steps": [
+        "s3"
+      ]
+    },
+    {
+      "step_id": "s3",
+      "name": "Сверка с внутренним списком",
+      "role": "Специалист",
+      "action_type": "data_lookup",
+      "processing_min": 4,
+      "waiting_min": 44,
+      "error_rate": 0.09,
+      "automation_policy": "allow",
+      "next_steps": [
+        "s4"
+      ]
+    },
+    {
+      "step_id": "s4",
+      "name": "Проверка полноты анкеты",
+      "role": "Специалист",
+      "action_type": "document_analysis",
+      "processing_min": 11,
+      "waiting_min": 57,
+      "error_rate": 0.02,
+      "automation_policy": "human_review",
+      "next_steps": [
+        "s5"
+      ]
+    },
+    {
+      "step_id": "s5",
+      "name": "Запрос недостающих сведений",
+      "role": "Специалист",
+      "action_type": "notification",
+      "processing_min": 18,
+      "waiting_min": 70,
+      "error_rate": 0.05,
+      "automation_policy": "allow",
+      "next_steps": [
+        "s6"
+      ]
+    },
+    {
+      "step_id": "s6",
+      "name": "Получение дополнительных документов",
+      "role": "Специалист",
+      "action_type": "data_entry",
+      "processing_min": 5,
+      "waiting_min": 83,
+      "error_rate": 0.08,
+      "automation_policy": "allow",
+      "next_steps": [
+        "s7"
+      ]
+    },
+    {
+      "step_id": "s7",
+      "name": "Первичная оценка заявки",
+      "role": "Аналитик",
+      "action_type": "document_analysis",
+      "processing_min": 12,
+      "waiting_min": 6,
+      "error_rate": 0.01,
+      "automation_policy": "human_review",
+      "next_steps": [
+        "s8"
+      ]
+    },
+    {
+      "step_id": "s8",
+      "name": "Расчёт показателей",
+      "role": "Аналитик",
+      "action_type": "rule_check",
+      "processing_min": 19,
+      "waiting_min": 19,
+      "error_rate": 0.04,
+      "automation_policy": "allow",
+      "next_steps": [
+        "s9"
+      ]
+    },
+    {
+      "step_id": "s9",
+      "name": "Формирование заключения аналитика",
+      "role": "Аналитик",
+      "action_type": "reporting",
+      "processing_min": 6,
+      "waiting_min": 32,
+      "error_rate": 0.07,
+      "automation_policy": "human_review",
+      "next_steps": [
+        "s10"
+      ]
+    },
+    {
+      "step_id": "s10",
+      "name": "Проверка по лимитам",
+      "role": "Специалист",
+      "action_type": "rule_check",
+      "processing_min": 13,
+      "waiting_min": 45,
+      "error_rate": 0.0,
+      "automation_policy": "allow",
+      "next_steps": [
+        "s11"
+      ]
+    },
+    {
+      "step_id": "s11",
+      "name": "Оценка рисков",
+      "role": "Риск-менеджер",
+      "action_type": "expert_judgment",
+      "processing_min": 20,
+      "waiting_min": 58,
+      "error_rate": 0.03,
+      "automation_policy": "manual_only",
+      "next_steps": [
+        "s12"
+      ]
+    },
+    {
+      "step_id": "s12",
+      "name": "Согласование с юристом",
+      "role": "Юрист",
+      "action_type": "approval",
+      "processing_min": 7,
+      "waiting_min": 71,
+      "error_rate": 0.06,
+      "automation_policy": "manual_only",
+      "next_steps": [
+        "s13"
+      ]
+    },
+    {
+      "step_id": "s13",
+      "name": "Проверка комплаенс",
+      "role": "Комплаенс-офицер",
+      "action_type": "rule_check",
+      "processing_min": 14,
+      "waiting_min": 84,
+      "error_rate": 0.09,
+      "automation_policy": "human_review",
+      "next_steps": [
+        "s14"
+      ]
+    },
+    {
+      "step_id": "s14",
+      "name": "Формирование пакета документов",
+      "role": "Специалист",
+      "action_type": "reporting",
+      "processing_min": 21,
+      "waiting_min": 7,
+      "error_rate": 0.02,
+      "automation_policy": "allow",
+      "next_steps": [
+        "s15"
+      ]
+    },
+    {
+      "step_id": "s15",
+      "name": "Согласование руководителем отдела",
+      "role": "Руководитель отдела",
+      "action_type": "approval",
+      "processing_min": 8,
+      "waiting_min": 20,
+      "error_rate": 0.05,
+      "automation_policy": "manual_only",
+      "next_steps": [
+        "s16"
+      ]
+    },
+    {
+      "step_id": "s16",
+      "name": "Подготовка проекта решения",
+      "role": "Специалист",
+      "action_type": "reporting",
+      "processing_min": 15,
+      "waiting_min": 33,
+      "error_rate": 0.08,
+      "automation_policy": "allow",
+      "next_steps": [
+        "s17"
+      ]
+    },
+    {
+      "step_id": "s17",
+      "name": "Уточнение условий с клиентом",
+      "role": "Менеджер",
+      "action_type": "notification",
+      "processing_min": 22,
+      "waiting_min": 46,
+      "error_rate": 0.01,
+      "automation_policy": "allow",
+      "next_steps": [
+        "s18"
+      ]
+    },
+    {
+      "step_id": "s18",
+      "name": "Внесение условий в систему",
+      "role": "Операционист",
+      "action_type": "data_entry",
+      "processing_min": 9,
+      "waiting_min": 59,
+      "error_rate": 0.04,
+      "automation_policy": "allow",
+      "next_steps": [
+        "s19"
+      ]
+    },
+    {
+      "step_id": "s19",
+      "name": "Проверка внесённых данных",
+      "role": "Контролёр",
+      "action_type": "rule_check",
+      "processing_min": 16,
+      "waiting_min": 72,
+      "error_rate": 0.07,
+      "automation_policy": "allow",
+      "next_steps": [
+        "s20"
+      ]
+    },
+    {
+      "step_id": "s20",
+      "name": "Утверждение решения",
+      "role": "Руководитель",
+      "action_type": "approval",
+      "processing_min": 3,
+      "waiting_min": 85,
+      "error_rate": 0.0,
+      "automation_policy": "manual_only",
+      "next_steps": [
+        "s21"
+      ]
+    },
+    {
+      "step_id": "s21",
+      "name": "Подготовка договора",
+      "role": "Юрист",
+      "action_type": "document_analysis",
+      "processing_min": 10,
+      "waiting_min": 8,
+      "error_rate": 0.03,
+      "automation_policy": "human_review",
+      "next_steps": [
+        "s22"
+      ]
+    },
+    {
+      "step_id": "s22",
+      "name": "Подписание договора",
+      "role": "Руководитель",
+      "action_type": "approval",
+      "processing_min": 17,
+      "waiting_min": 21,
+      "error_rate": 0.06,
+      "automation_policy": "manual_only",
+      "next_steps": [
+        "s23"
+      ]
+    },
+    {
+      "step_id": "s23",
+      "name": "Регистрация договора",
+      "role": "Операционист",
+      "action_type": "data_entry",
+      "processing_min": 4,
+      "waiting_min": 34,
+      "error_rate": 0.09,
+      "automation_policy": "allow",
+      "next_steps": [
+        "s24"
+      ]
+    },
+    {
+      "step_id": "s24",
+      "name": "Открытие счёта",
+      "role": "Операционист",
+      "action_type": "data_entry",
+      "processing_min": 11,
+      "waiting_min": 47,
+      "error_rate": 0.02,
+      "automation_policy": "allow",
+      "next_steps": [
+        "s25"
+      ]
+    },
+    {
+      "step_id": "s25",
+      "name": "Настройка параметров обслуживания",
+      "role": "Специалист",
+      "action_type": "data_entry",
+      "processing_min": 18,
+      "waiting_min": 60,
+      "error_rate": 0.05,
+      "automation_policy": "allow",
+      "next_steps": [
+        "s26"
+      ]
+    },
+    {
+      "step_id": "s26",
+      "name": "Контроль качества оформления",
+      "role": "Контролёр",
+      "action_type": "rule_check",
+      "processing_min": 5,
+      "waiting_min": 73,
+      "error_rate": 0.08,
+      "automation_policy": "human_review",
+      "next_steps": [
+        "s27"
+      ]
+    },
+    {
+      "step_id": "s27",
+      "name": "Архивирование документов",
+      "role": "Архивариус",
+      "action_type": "data_lookup",
+      "processing_min": 12,
+      "waiting_min": 86,
+      "error_rate": 0.01,
+      "automation_policy": "allow",
+      "next_steps": [
+        "s28"
+      ]
+    },
+    {
+      "step_id": "s28",
+      "name": "Уведомление клиента",
+      "role": "Менеджер",
+      "action_type": "notification",
+      "processing_min": 19,
+      "waiting_min": 9,
+      "error_rate": 0.04,
+      "automation_policy": "allow",
+      "next_steps": [
+        "s29"
+      ]
+    },
+    {
+      "step_id": "s29",
+      "name": "Формирование отчёта по заявке",
+      "role": "Аналитик",
+      "action_type": "reporting",
+      "processing_min": 6,
+      "waiting_min": 22,
+      "error_rate": 0.07,
+      "automation_policy": "allow",
+      "next_steps": [
+        "s30"
+      ]
+    },
+    {
+      "step_id": "s30",
+      "name": "Закрытие заявки",
+      "role": "Операционист",
+      "action_type": "other",
+      "processing_min": 13,
+      "waiting_min": 35,
+      "error_rate": 0.0,
+      "automation_policy": "allow",
+      "next_steps": []
+    }
+  ]
+}

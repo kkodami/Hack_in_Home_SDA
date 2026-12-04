@@ -1,0 +1,59 @@
+{
+  "process_id": "V08",
+  "name": "Процесс с нулевыми временами",
+  "description": "Проверка деления на ноль: все времена нулевые, ставка 0.",
+  "monthly_volume": 1000,
+  "hourly_cost_rub": 0,
+  "steps": [
+    {
+      "step_id": "s1",
+      "name": "Фиксация события",
+      "role": "Оператор",
+      "action_type": "data_entry",
+      "processing_min": 0,
+      "waiting_min": 0,
+      "error_rate": 0,
+      "automation_policy": "allow",
+      "next_steps": [
+        "s2"
+      ]
+    },
+    {
+      "step_id": "s2",
+      "name": "Проверка события",
+      "role": "Оператор",
+      "action_type": "rule_check",
+      "processing_min": 0,
+      "waiting_min": 0,
+      "error_rate": 0,
+      "automation_policy": "allow",
+      "next_steps": [
+        "s3"
+      ]
+    },
+    {
+      "step_id": "s3",
+      "name": "Согласование события",
+      "role": "Руководитель",
+      "action_type": "approval",
+      "processing_min": 0,
+      "waiting_min": 0,
+      "error_rate": 0,
+      "automation_policy": "manual_only",
+      "next_steps": [
+        "s4"
+      ]
+    },
+    {
+      "step_id": "s4",
+      "name": "Закрытие события",
+      "role": "Оператор",
+      "action_type": "notification",
+      "processing_min": 0,
+      "waiting_min": 0,
+      "error_rate": 0,
+      "automation_policy": "allow",
+      "next_steps": []
+    }
+  ]
+}

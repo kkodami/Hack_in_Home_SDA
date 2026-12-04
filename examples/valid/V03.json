@@ -1,0 +1,20 @@
+{
+  "process_id": "V03",
+  "name": "Единственная операция: выдача справки",
+  "monthly_volume": 300,
+  "hourly_cost_rub": 600,
+  "steps": [
+    {
+      "step_id": "s1",
+      "name": "Выдача справки об остатке",
+      "role": "Операционист",
+      "action_type": "reporting",
+      "processing_min": 7,
+      "waiting_min": 3,
+      "error_rate": 0.02,
+      "automation_policy": "allow",
+      "next_steps": [],
+      "description": "Единственный шаг процесса"
+    }
+  ]
+}

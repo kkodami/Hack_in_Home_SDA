@@ -1,0 +1,5 @@
+step_id,name,role,action_type,processing_min,waiting_min,error_rate,automation_policy,description
+s1,Приём обращения,Оператор,data_entry,5,10,0.03,allow,Нормальная строка
+s2,Проверка комплектности,Специалист,approve_it,12.5,30,0.08,human_review,Неверный action_type
+s3,Сверка реквизитов,Специалист,rule_check,восемь,15,0.02,allow,Текст вместо числа в processing_min
+s4,Уведомление,Оператор,notification,3,5,0.01,allow,Нормальная строка

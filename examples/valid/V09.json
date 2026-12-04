@@ -1,0 +1,85 @@
+{
+  "process_id": "V09",
+  "name": "Массовая обработка платёжных поручений",
+  "description": "Дробные минуты, объём 250000 в месяц, ставка 987.65.",
+  "monthly_volume": 250000,
+  "hourly_cost_rub": 987.65,
+  "steps": [
+    {
+      "step_id": "s1",
+      "name": "Приём поручения",
+      "role": "Оператор",
+      "action_type": "data_entry",
+      "processing_min": 12.5,
+      "waiting_min": 0.75,
+      "error_rate": 0.015,
+      "automation_policy": "allow",
+      "next_steps": [
+        "s2"
+      ]
+    },
+    {
+      "step_id": "s2",
+      "name": "Контроль реквизитов",
+      "role": "Оператор",
+      "action_type": "rule_check",
+      "processing_min": 0.75,
+      "waiting_min": 2.25,
+      "error_rate": 0.0125,
+      "automation_policy": "allow",
+      "next_steps": [
+        "s3"
+      ]
+    },
+    {
+      "step_id": "s3",
+      "name": "Проверка лимитов",
+      "role": "Специалист",
+      "action_type": "data_lookup",
+      "processing_min": 1.25,
+      "waiting_min": 0.5,
+      "error_rate": 0.005,
+      "automation_policy": "allow",
+      "next_steps": [
+        "s4"
+      ]
+    },
+    {
+      "step_id": "s4",
+      "name": "Ручной разбор отклонённых",
+      "role": "Специалист",
+      "action_type": "expert_judgment",
+      "processing_min": 8.75,
+      "waiting_min": 12.5,
+      "error_rate": 0.045,
+      "automation_policy": "human_review",
+      "next_steps": [
+        "s5"
+      ]
+    },
+    {
+      "step_id": "s5",
+      "name": "Подтверждение платежа",
+      "role": "Руководитель смены",
+      "action_type": "approval",
+      "processing_min": 2.5,
+      "waiting_min": 7.25,
+      "error_rate": 0.0025,
+      "automation_policy": "manual_only",
+      "next_steps": [
+        "s6"
+      ]
+    },
+    {
+      "step_id": "s6",
+      "name": "Уведомление отправителя",
+      "role": "Оператор",
+      "action_type": "notification",
+      "processing_min": 0.75,
+      "waiting_min": 0.25,
+      "error_rate": 0.0075,
+      "automation_policy": "allow",
+      "next_steps": []
+    }
+  ]
+}

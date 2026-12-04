@@ -1,0 +1,45 @@
+{
+  "process_id": "INV",
+  "name": "Базовый процесс для негативных тестов",
+  "monthly_volume": 0,
+  "hourly_cost_rub": 800,
+  "steps": [
+    {
+      "step_id": "s1",
+      "name": "Приём заявки",
+      "role": "Оператор",
+      "action_type": "data_entry",
+      "processing_min": 6,
+      "waiting_min": 10,
+      "error_rate": 0.03,
+      "automation_policy": "allow",
+      "next_steps": [
+        "s2"
+      ]
+    },
+    {
+      "step_id": "s2",
+      "name": "Проверка заявки",
+      "role": "Специалист",
+      "action_type": "rule_check",
+      "processing_min": 10,
+      "waiting_min": 30,
+      "error_rate": 0.02,
+      "automation_policy": "allow",
+      "next_steps": [
+        "s3"
+      ]
+    },
+    {
+      "step_id": "s3",
+      "name": "Уведомление клиента",
+      "role": "Оператор",
+      "action_type": "notification",
+      "processing_min": 3,
+      "waiting_min": 5,
+      "error_rate": 0.01,
+      "automation_policy": "allow",
+      "next_steps": []
+    }
+  ]
+}

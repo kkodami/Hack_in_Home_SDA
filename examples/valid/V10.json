@@ -1,0 +1,91 @@
+{
+  "process_id": "V10",
+  "name": "Сложное согласование нестандартного договора с очень длинным названием процесса для проверки переноса строк",
+  "description": "Идентификаторы шагов с точками, дефисами и кириллицей; шаги other и expert_judgment при allow и human_review; длинные описания.",
+  "monthly_volume": 120,
+  "hourly_cost_rub": 1800,
+  "steps": [
+    {
+      "step_id": "step-A.1",
+      "name": "Нестандартный запрос клиента",
+      "role": "Менеджер по работе с клиентами",
+      "action_type": "other",
+      "processing_min": 20,
+      "waiting_min": 120,
+      "error_rate": 0.06,
+      "automation_policy": "allow",
+      "next_steps": [
+        "step-A.2"
+      ],
+      "description": "Клиент направил запрос в произвольной форме: письмо, сканы нескольких документов и устное пожелание по срокам. Требуется выделить суть запроса, определить подразделения-участники и зафиксировать допущения в карточке. Описание намеренно длинное, чтобы проверить перенос строк, обрезку и всплывающие подсказки в интерфейсе."
+    },
+    {
+      "step_id": "step-A.2",
+      "name": "Экспертное заключение по условиям",
+      "role": "Эксперт по продуктам",
+      "action_type": "expert_judgment",
+      "processing_min": 45,
+      "waiting_min": 360,
+      "error_rate": 0.08,
+      "automation_policy": "allow",
+      "next_steps": [
+        "шаг-Б.1"
+      ],
+      "description": "Эксперт оценивает отклонения от типовых условий. Политика allow допускает автоматизацию, но она не обязательна: в сценарии можно оставить шаг без изменений."
+    },
+    {
+      "step_id": "шаг-Б.1",
+      "name": "Юридическая оценка отклонений",
+      "role": "Юрист",
+      "action_type": "expert_judgment",
+      "processing_min": 35,
+      "waiting_min": 480,
+      "error_rate": 0.05,
+      "automation_policy": "human_review",
+      "next_steps": [
+        "шаг-Б.2"
+      ],
+      "description": "Любое автоматизированное предложение по формулировкам должно проверяться юристом. В кириллическом идентификаторе шага используются дефис и точка."
+    },
+    {
+      "step_id": "шаг-Б.2",
+      "name": "Подготовка итогового проекта",
+      "role": "Юрист",
+      "action_type": "other",
+      "processing_min": 25,
+      "waiting_min": 90,
+      "error_rate": 0.04,
+      "automation_policy": "human_review",
+      "next_steps": [
+        "Шаг_В 3"
+      ],
+      "description": "Тип действия other: проверка того, что приложение не требует специальной логики для нераспознанных типов."
+    },
+    {
+      "step_id": "Шаг_В 3",
+      "name": "Подтверждение у руководителя",
+      "role": "Руководитель направления",
+      "action_type": "approval",
+      "processing_min": 15,
+      "waiting_min": 600,
+      "error_rate": 0.01,
+      "automation_policy": "manual_only",
+      "next_steps": [
+        "step-C.9"
+      ],
+      "description": "Идентификатор содержит заглавную кириллицу, подчёркивание и пробел."
+    },
+    {
+      "step_id": "step-C.9",
+      "name": "Информирование клиента",
+      "role": "Менеджер по работе с клиентами",
+      "action_type": "notification",
+      "processing_min": 6,
+      "waiting_min": 20,
+      "error_rate": 0.02,
+      "automation_policy": "allow",
+      "next_steps": [],
+      "description": "Короткое уведомление по шаблону."
+    }
+  ]
+}

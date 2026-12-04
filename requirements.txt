@@ -1,4 +1,12 @@
-fastapi==0.121.1
+# Приложение
+fastapi==0.140.13
+starlette==1.10.0
+pydantic==2.14.4
+pydantic_core==2.50.5
 uvicorn==0.38.0
 jsonschema==4.25.1
+jsonschema-specifications==2025.9.1
+referencing==0.37.0
 httpx==0.28.1
+# Тесты
+pytest==9.2.0

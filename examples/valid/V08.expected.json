@@ -1,0 +1,11 @@
+{
+  "process_id": "V08",
+  "monthly_volume": 1000,
+  "hourly_cost_rub": 0,
+  "active_minutes": 0.0,
+  "waiting_minutes": 0.0,
+  "cycle_minutes": 0.0,
+  "monthly_labor_hours": 0.0,
+  "monthly_labor_cost_rub": 0.0,
+  "tolerance": 0.01
+}

@@ -1,0 +1,75 @@
+{
+  "scenario_id": "S-V01-1",
+  "process_id": "V01",
+  "name": "Автоматизация проверок и подготовки документов V01",
+  "note": "Гипотезы для проверки приложения, не прогноз.",
+  "comparison_context": {
+    "monthly_volume": 1200,
+    "hourly_cost_rub": 1300
+  },
+  "step_overrides": [
+    {
+      "step_id": "s1",
+      "technology": "rules_api",
+      "rationale": "Структурированная анкета, достаточно интеграции и правил.",
+      "processing_factor": 0.4,
+      "processing_assumption": "Данные анкеты переносятся через интеграцию, ручной ввод сокращается до 40%.",
+      "waiting_min": 5,
+      "waiting_assumption": "Заявка маршрутизируется сразу после поступления; отдельная гипотеза об очереди.",
+      "processing_min": 4
+    },
+    {
+      "step_id": "s2",
+      "technology": "ocr_llm_human_review",
+      "rationale": "Извлечение данных из документов с обязательной проверкой человеком.",
+      "processing_factor": 0.5,
+      "processing_assumption": "Предзаполненный результат распознавания сокращает ручную проверку вдвое.",
+      "human_control": "Кредитный аналитик подтверждает или исправляет каждое извлечённое поле до дальнейшего использования."
+    },
+    {
+      "step_id": "s3",
+      "technology": "rules_api",
+      "rationale": "Поиск по реестрам через API.",
+      "processing_factor": 0.2,
+      "processing_assumption": "Запросы к реестрам выполняются автоматически."
+    },
+    {
+      "step_id": "s4",
+      "technology": "rules_api",
+      "rationale": "Фиксированные правила кредитной политики.",
+      "processing_min": 4,
+      "processing_assumption": "Правила применяются автоматически, остаётся разбор исключений.",
+      "waiting_factor": 0.5,
+      "waiting_assumption": "Результат проверки готов сразу, очередь сокращается вдвое."
+    },
+    {
+      "step_id": "s5",
+      "technology": "manual",
+      "rationale": "Экспертное заключение остаётся за человеком, изменений нет."
+    },
+    {
+      "step_id": "s6",
+      "technology": "manual",
+      "rationale": "Решение комитета остаётся ручным; меняется только организация очереди.",
+      "waiting_factor": 0.9,
+      "waiting_assumption": "Организационное допущение: заседания комитета проходят чаще, ожидание снижается на 10%."
+    },
+    {
+      "step_id": "s7",
+      "technology": "llm_assistant",
+      "rationale": "Черновик договора по шаблону, итог проверяет юрист.",
+      "processing_factor": 0.6,
+      "processing_assumption": "Черновик формируется автоматически, юрист правит формулировки.",
+      "human_control": "Юрист проверяет и утверждает итоговый текст договора перед отправкой."
+    },
+    {
+      "step_id": "s8",
+      "technology": "template_automation",
+      "rationale": "Уведомление по шаблону.",
+      "processing_factor": 0.2,
+      "processing_assumption": "Сообщение формируется и отправляется автоматически.",
+      "waiting_factor": 0.1,
+      "waiting_assumption": "Отправка без ручной очереди."
+    }
+  ]
+}
