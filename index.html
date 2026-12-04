@@ -6,15 +6,23 @@
   <title>AI Process Architect</title>
 </head>
 <body>
-  <header class="masthead"><div class="shell"><span class="mark" aria-hidden="true">▥</span> AI Process Architect</div></header>
+  <header class="masthead"><div class="shell"><span class="mark" aria-hidden="true"></span> AI Process Architect</div></header>
   <main class="shell">
     <section class="intro">
-      <h1>Анализ бизнес-процесса</h1>
+      <div class="intro-copy"><h1>Анализ бизнес-процесса</h1>
       <p>Загрузите процесс, сравните As-Is и To-Be и проверьте эффект от ваших допущений.</p>
       <div class="actions">
         <label class="button primary">Загрузить процесс <input type="file" id="process-file" accept=".json,application/json"></label>
         <button id="demo" type="button">Открыть пример P001</button>
       </div>
+      </div>
+      <figure class="cycle-preview" aria-label="Пример сравнения длительности цикла P001">
+        <figcaption>Длительность цикла <span>Пример P001</span></figcaption>
+        <div class="cycle-row"><span>As-Is</span><strong id="preview-before"></strong></div>
+        <div class="track"><i></i></div>
+        <div class="cycle-row"><span>To-Be</span><strong id="preview-after"></strong></div>
+        <div class="track after"><i id="preview-bar"></i></div>
+      </figure>
       <p id="file-error" class="error" role="alert" hidden></p>
     </section>
     <section id="workspace" hidden>

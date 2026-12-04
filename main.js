@@ -212,3 +212,8 @@ $('reset-context').addEventListener('click', () => {
   const { comparison_context, ...next } = scenario;
   attempt(() => update(next));
 });
+
+const preview = compare(demoProcess, demoScenario);
+$('preview-before').textContent = format(preview.baseline.cycle) + ' мин';
+$('preview-after').textContent = format(preview.proposed.cycle) + ' мин';
+$('preview-bar').style.width = (100 * preview.proposed.cycle / preview.baseline.cycle) + '%';
