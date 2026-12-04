@@ -40,7 +40,14 @@ def validate_schema(value, name):
         raise InputError(f"Ошибка структуры JSON, {path}: {error.message}")
 
 
+def _raise_first(errors):
+    if errors:
+        raise InputError("; ".join(e["message"] for e in errors[:5]))
+
+
 def validate_process(process):
+    from .validation import validate_process as _validate
+    _raise_first(_validate(process)[0])
     validate_schema(process, "process.schema.json")
     steps = process["steps"]
     ids = [step["step_id"] for step in steps]
@@ -75,6 +82,8 @@ def metrics(process, context=None):
 
 def apply_scenario(process, scenario):
     validate_process(process)
+    from .validation import validate_scenario as _validate_scenario
+    _raise_first(_validate_scenario(process, scenario)[0])
     validate_schema(scenario, "to_be.schema.json")
     if scenario["process_id"] != process["process_id"]:
         raise InputError("process_id сценария не совпадает с исходным процессом")

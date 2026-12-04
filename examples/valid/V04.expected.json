@@ -1,0 +1,11 @@
+{
+  "process_id": "V04",
+  "monthly_volume": 800,
+  "hourly_cost_rub": 950,
+  "active_minutes": 365.0,
+  "waiting_minutes": 1335.0,
+  "cycle_minutes": 1700.0,
+  "monthly_labor_hours": 4866.6667,
+  "monthly_labor_cost_rub": 4623333.3333,
+  "tolerance": 0.01
+}

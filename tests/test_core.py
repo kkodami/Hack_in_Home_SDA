@@ -1,3 +1,4 @@
+import re
 import json
 import unittest
 from copy import deepcopy
@@ -132,9 +133,13 @@ class ApiTests(unittest.TestCase):
         self.client = TestClient(app)
 
     def test_interface_examples_and_evaluation(self):
-        self.assertEqual(self.client.get("/").status_code, 200)
-        for asset in ("app.js", "style.css"):
-            self.assertEqual(self.client.get("/static/" + asset).status_code, 200)
+        page = self.client.get("/")
+        self.assertEqual(page.status_code, 200)
+        # Интерфейс собирается Vite: имена ассетов берём из самой страницы.
+        assets = re.findall(r'(?:src|href)="(/static/assets/[^"]+)"', page.text)
+        self.assertTrue(assets)
+        for asset in assets:
+            self.assertEqual(self.client.get(asset).status_code, 200)
         for pid in ("P001", "P002", "P003"):
             p = self.client.get("/api/examples/" + pid).json()
             response = self.client.post("/api/evaluate", json={"process": p})

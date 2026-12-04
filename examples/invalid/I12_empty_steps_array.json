@@ -1,0 +1,7 @@
+{
+  "process_id": "INV",
+  "name": "Базовый процесс для негативных тестов",
+  "monthly_volume": 500,
+  "hourly_cost_rub": 800,
+  "steps": []
+}

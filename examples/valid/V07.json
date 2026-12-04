@@ -1,0 +1,112 @@
+{
+  "process_id": "V07",
+  "name": "Подтверждение платёжного документа",
+  "description": "Вымышленный пример: половина шагов уже автоматизирована.",
+  "monthly_volume": 1500,
+  "hourly_cost_rub": 900,
+  "steps": [
+    {
+      "step_id": "s1",
+      "name": "Приём документа в сервисе",
+      "role": "Сервис",
+      "action_type": "data_entry",
+      "processing_min": 0.2,
+      "waiting_min": 0,
+      "error_rate": 0.005,
+      "automation_policy": "allow",
+      "next_steps": [
+        "s2"
+      ]
+    },
+    {
+      "step_id": "s2",
+      "name": "Автоматическое распознавание реквизитов",
+      "role": "Сервис",
+      "action_type": "document_analysis",
+      "processing_min": 0.5,
+      "waiting_min": 0.1,
+      "error_rate": 0.02,
+      "automation_policy": "allow",
+      "next_steps": [
+        "s3"
+      ]
+    },
+    {
+      "step_id": "s3",
+      "name": "Проверка реквизитов по правилам",
+      "role": "Сервис",
+      "action_type": "rule_check",
+      "processing_min": 0.3,
+      "waiting_min": 0,
+      "error_rate": 0.004,
+      "automation_policy": "allow",
+      "next_steps": [
+        "s4"
+      ]
+    },
+    {
+      "step_id": "s4",
+      "name": "Ручная проверка спорных документов",
+      "role": "Специалист по документам",
+      "action_type": "expert_judgment",
+      "processing_min": 55,
+      "waiting_min": 240,
+      "error_rate": 0.15,
+      "automation_policy": "human_review",
+      "next_steps": [
+        "s5"
+      ],
+      "description": "Высокая доля ошибок и самый длинный шаг"
+    },
+    {
+      "step_id": "s5",
+      "name": "Согласование исключения",
+      "role": "Руководитель группы",
+      "action_type": "approval",
+      "processing_min": 10,
+      "waiting_min": 90,
+      "error_rate": 0.02,
+      "automation_policy": "manual_only",
+      "next_steps": [
+        "s6"
+      ]
+    },
+    {
+      "step_id": "s6",
+      "name": "Проведение операции",
+      "role": "Сервис",
+      "action_type": "data_entry",
+      "processing_min": 0.4,
+      "waiting_min": 0,
+      "error_rate": 0.003,
+      "automation_policy": "allow",
+      "next_steps": [
+        "s7"
+      ]
+    },
+    {
+      "step_id": "s7",
+      "name": "Формирование выписки",
+      "role": "Сервис",
+      "action_type": "reporting",
+      "processing_min": 0.2,
+      "waiting_min": 0.2,
+      "error_rate": 0.001,
+      "automation_policy": "allow",
+      "next_steps": [
+        "s8"
+      ]
+    },
+    {
+      "step_id": "s8",
+      "name": "Отправка подтверждения клиенту",
+      "role": "Сервис",
+      "action_type": "notification",
+      "processing_min": 0.1,
+      "waiting_min": 0,
+      "error_rate": 0.0,
+      "automation_policy": "allow",
+      "next_steps": []
+    }
+  ]
+}

@@ -1,0 +1,134 @@
+"""Импорт CSV → процесс. Формулы в ячейках не исполняются: значения — просто текст."""
+import csv
+import io
+import math
+import re
+
+from .validation import make_error, short
+
+COLUMNS = ("step_id", "name", "role", "action_type", "processing_min", "waiting_min", "error_rate",
+           "automation_policy", "description")
+REQUIRED = ("step_id", "name", "role", "action_type", "processing_min", "waiting_min", "automation_policy")
+NUMERIC = ("processing_min", "waiting_min", "error_rate")
+META_KEYS = ("process_id", "name", "monthly_volume", "hourly_cost_rub", "description")
+MAX_ROWS = 200
+NUMBER_RE = re.compile(r"^[+-]?(\d+([.,]\d*)?|[.,]\d+)([eE][+-]?\d+)?$")
+
+
+def _delimiter(header_line):
+    return ";" if header_line.count(";") > header_line.count(",") else ","
+
+
+def _number(text):
+    t = text.strip().replace(" ", "").replace(" ", "")
+    if not NUMBER_RE.match(t):
+        return None
+    value = float(t.replace(",", "."))
+    if not math.isfinite(value):
+        return None
+    return int(value) if value.is_integer() and "." not in t and "," not in t and "e" not in t.lower() else value
+
+
+def parse_csv(text, meta):
+    """→ (process | None, errors, info)."""
+    errors = []
+    if not isinstance(text, str):
+        return None, [make_error("csv.type", "csv", "Поле csv должно быть строкой с содержимым файла.",
+                                 "Передайте текст CSV в поле csv.")], {}
+    if not isinstance(meta, dict):
+        return None, [make_error("csv.meta_type", "process",
+                                 "Поле process должно быть объектом с process_id, name, monthly_volume, hourly_cost_rub.",
+                                 "Пример: {\"process_id\": \"P100\", \"name\": \"…\", \"monthly_volume\": 100, \"hourly_cost_rub\": 1000}.")], {}
+    for key in sorted(meta):
+        if key not in META_KEYS:
+            errors.append(make_error("csv.meta_unknown_field", f"process.{key}",
+                                     f"Параметры процесса: лишнее поле «{short(key, 40)}».",
+                                     "Допустимые поля: " + ", ".join(META_KEYS) + "."))
+    text = text.lstrip("﻿")
+    lines = text.splitlines()
+    first = next((ln for ln in lines if ln.strip()), "")
+    if not first:
+        errors.append(make_error("csv.empty", "csv", "CSV пуст: нет строки заголовка и этапов.",
+                                 "Первая строка — заголовок: " + ",".join(COLUMNS) + "."))
+        return None, errors, {}
+    delim = _delimiter(first)
+    reader = csv.reader(io.StringIO(text), delimiter=delim, quotechar='"', strict=False)
+    try:
+        rows = [r for r in reader]
+    except csv.Error as exc:
+        return None, errors + [make_error("csv.malformed", "csv", f"CSV не удалось разобрать: {short(str(exc), 120)}.",
+                                          "Проверьте кавычки и разделители.")], {}
+    rows = [(n + 1, r) for n, r in enumerate(rows) if any(c.strip() for c in r)]
+    header_line, header = rows[0]
+    header = [h.strip().lower() for h in header]
+    for i, h in enumerate(header):
+        if h not in COLUMNS:
+            errors.append(make_error("csv.unknown_column", f"csv.header[{i}]",
+                                     f"Заголовок CSV: неизвестная колонка «{short(h, 40)}».",
+                                     "Допустимые колонки: " + ", ".join(COLUMNS) + "."))
+    for col in REQUIRED:
+        if col not in header:
+            errors.append(make_error("csv.missing_column", "csv.header",
+                                     f"Заголовок CSV: нет обязательной колонки «{col}».",
+                                     "Обязательные колонки: " + ", ".join(REQUIRED) + "."))
+    seen = set()
+    for h in header:
+        if h in seen and h in COLUMNS:
+            errors.append(make_error("csv.duplicate_column", "csv.header", f"Заголовок CSV: колонка «{h}» повторяется.",
+                                     "Оставьте одну колонку с этим именем."))
+        seen.add(h)
+    data = rows[1:]
+    if len(data) > MAX_ROWS:
+        errors.append(make_error("csv.too_many_rows", "csv", f"CSV содержит {len(data)} строк этапов, допускается не более {MAX_ROWS} (в процессе — не более 30 этапов).",
+                                 "Сократите число этапов."))
+        return None, errors, {}
+    if errors:
+        return None, errors, {}
+
+    steps = []
+    decimal_comma = False
+    for idx, (line_no, row) in enumerate(data):
+        if len(row) > len(header):
+            errors.append(make_error("csv.extra_cells", f"rows[{idx}]",
+                                     f"Строка {line_no} файла: {len(row)} ячеек при {len(header)} колонках заголовка.",
+                                     "Проверьте разделитель и кавычки вокруг текста с запятыми."))
+            continue
+        cells = {h: (row[i] if i < len(row) else "") for i, h in enumerate(header)}
+        step = {}
+        for col in COLUMNS:
+            if col not in cells:
+                continue
+            raw = cells[col]
+            if col in NUMERIC:
+                if not raw.strip():
+                    if col != "error_rate":
+                        errors.append(make_error("csv.missing_value", f"rows[{idx}].{col}",
+                                                 f"Строка {line_no} файла: пустая ячейка {col}.",
+                                                 "Укажите число минут ≥ 0."))
+                    continue
+                value = _number(raw)
+                if value is None:
+                    errors.append(make_error("csv.not_a_number", f"rows[{idx}].{col}",
+                                             f"Строка {line_no} файла: {col} = «{short(raw, 40)}» — не число.",
+                                             "Допустимы числа вида 12, 12.5 или 12,5; формулы не вычисляются."))
+                    continue
+                if "," in raw:
+                    decimal_comma = True
+                step[col] = value
+            elif col == "description":
+                if raw.strip():
+                    step[col] = raw.strip()
+            else:
+                step[col] = raw.strip()
+        steps.append(step)
+    if errors:
+        return None, errors, {}
+    for i, step in enumerate(steps):
+        step["next_steps"] = [steps[i + 1].get("step_id", "")] if i + 1 < len(steps) else []
+    order = ("step_id", "name", "role", "action_type", "processing_min", "waiting_min", "error_rate",
+             "automation_policy", "next_steps", "description")
+    steps = [{k: s[k] for k in order if k in s} for s in steps]
+    process = {k: meta[k] for k in META_KEYS if k in meta}
+    process["steps"] = steps
+    info = {"rows": len(steps), "delimiter": delim, "decimal_comma": decimal_comma}
+    return process, [], info
