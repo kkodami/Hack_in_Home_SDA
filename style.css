@@ -85,3 +85,8 @@ body:has(#workspace:not([hidden])) .cycle-preview, body:has(#workspace:not([hidd
 body:has(#workspace:not([hidden])) .intro-copy { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
 body:has(#workspace:not([hidden])) .intro .actions { margin: 0; }
 @media (max-width: 720px) { .intro { grid-template-columns: 1fr; } }
+
+.analysis-panel { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-top: 20px; padding: 18px 22px; background: white; border: 1px solid var(--line); border-radius: 20px; }
+.analysis-panel p { margin-top: 4px; color: var(--muted); }
+.recommendation { padding: 12px; background: #f3f7fc; border-radius: 12px; width: 100%; }
+.recommendation button { margin-top: 12px; }

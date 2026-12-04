@@ -11,6 +11,9 @@ const timeFields = [['processing', 'Работа'], ['waiting', 'Ожидани�
 let process;
 let scenario;
 let editing;
+let recommendations = new Map();
+let analysisRequest;
+const analysisPrompt = $('analysis-status').textContent;
 let loadSequence = 0;
 
 function node(tag, value = '', className = '') {
@@ -29,6 +32,10 @@ function load(nextProcess, nextScenario) {
   validateProcess(nextProcess);
   nextScenario ??= emptyScenario(nextProcess);
   const result = compare(nextProcess, nextScenario);
+  analysisRequest?.abort();
+  recommendations = new Map();
+  $('analysis-status').textContent = analysisPrompt;
+  $('analyze').disabled = false;
   process = nextProcess;
   scenario = nextScenario;
   render(result);
@@ -94,6 +101,25 @@ function renderStep(row) {
     ]) {
       if (value) details.append(node('p', label + ' — ' + value));
     }
+    tools.append(details);
+  }
+  const recommendation = recommendations.get(step.step_id);
+  if (recommendation) {
+    const details = node('details', '', 'recommendation');
+    details.append(node('summary', 'Рекомендация · ' + technologies[recommendation.technology]));
+    for (const signal of recommendation.signals) details.append(node('p', signal));
+    for (const [label, text] of [
+      ['Основание', recommendation.rationale], ['Ограничение', recommendation.limitation],
+      ['Гипотеза эффекта', recommendation.effect_hypothesis], ['Контроль', recommendation.human_control],
+    ]) {
+      if (text) details.append(node('p', label + ' — ' + text));
+    }
+    const apply = node('button', 'Открыть в редакторе');
+    apply.addEventListener('click', () => openEditor(step, {
+      ...change, technology: recommendation.technology, rationale: recommendation.rationale,
+      human_control: recommendation.human_control ?? change?.human_control,
+    }));
+    details.append(apply);
     tools.append(details);
   }
   item.append(line, tools);
@@ -217,3 +243,29 @@ const preview = compare(demoProcess, demoScenario);
 $('preview-before').textContent = format(preview.baseline.cycle) + ' мин';
 $('preview-after').textContent = format(preview.proposed.cycle) + ' мин';
 $('preview-bar').style.width = (100 * preview.proposed.cycle / preview.baseline.cycle) + '%';
+
+$('analyze').addEventListener('click', async () => {
+  const request = new AbortController();
+  analysisRequest = request;
+  $('analyze').disabled = true;
+  $('analysis-status').textContent = 'Анализируем этапы…';
+  try {
+    const response = await fetch('/api/evaluate', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ process }), signal: request.signal,
+    });
+    if (!response.headers.get('content-type')?.includes('application/json')) {
+      throw new Error('Сервис анализа недоступен. Проверьте запуск FastAPI и повторите попытку.');
+    }
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'Сервис анализа вернул ошибку.');
+    if (request.signal.aborted) return;
+    recommendations = new Map(data.analysis.recommendations.map(rec => [rec.step_id, rec]));
+    render(compare(process, scenario));
+    $('analysis-status').textContent = data.analysis.summary + '. Обоснования доступны в карточках этапов.';
+  } catch (error) {
+    if (!request.signal.aborted) $('analysis-status').textContent = error.message;
+  } finally {
+    if (!request.signal.aborted) $('analyze').disabled = false;
+  }
+});

@@ -12,6 +12,10 @@ app = FastAPI(title="AI Process Architect", version="1.0.0")
 app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
 
 
+if (ROOT / "dist" / "assets").is_dir():
+    app.mount("/assets", StaticFiles(directory=ROOT / "dist" / "assets"), name="web-assets")
+
+
 @app.exception_handler(InputError)
 async def input_error(request, exc):
     return JSONResponse(status_code=422, content={"error": str(exc)})
@@ -19,7 +23,8 @@ async def input_error(request, exc):
 
 @app.get("/")
 def index():
-    return FileResponse(ROOT / "static" / "index.html")
+    built = ROOT / "dist" / "index.html"
+    return FileResponse(built if built.is_file() else ROOT / "static" / "index.html")
 
 
 @app.get("/api/examples/{name}")

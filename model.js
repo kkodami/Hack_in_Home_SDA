@@ -68,6 +68,9 @@ export function compare(process, scenario) {
     const change = overrides.get(step.step_id);
     const processing = change?.processing_min ?? step.processing_min * (change?.processing_factor ?? 1);
     const waiting = change?.waiting_min ?? step.waiting_min * (change?.waiting_factor ?? 1);
+    if (step.automation_policy === 'manual_only' && processing < step.processing_min) {
+      throw new Error('Для ручного этапа «' + step.name + '» нельзя сокращать активное время.');
+    }
     if (!Number.isFinite(processing + waiting)) throw new Error('Время этапа выходит за допустимые пределы.');
     return { step, change, processing, waiting };
   });
