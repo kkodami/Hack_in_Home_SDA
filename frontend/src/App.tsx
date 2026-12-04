@@ -13,6 +13,8 @@ interface Loaded {
   process: Process;
   validation: ValidateProcessResponse;
   key: number;
+  /** Для учебного примера на сервере есть сценарий To-Be. */
+  sampleScenario: boolean;
 }
 
 export function App() {
@@ -48,19 +50,19 @@ export function App() {
     return () => ctrl.abort();
   }, [boot]);
 
-  const accept = useCallback((raw: unknown, r: ValidateProcessResponse) => {
+  const accept = useCallback((raw: unknown, r: ValidateProcessResponse, sampleScenario = false) => {
     setError(null);
-    setLoaded({ source: deepFreeze(raw), process: deepFreeze(r.process), validation: deepFreeze(r), key: Date.now() });
+    setLoaded({ source: deepFreeze(raw), process: deepFreeze(r.process), validation: deepFreeze(r), key: Date.now(), sampleScenario });
     window.scrollTo(0, 0);
   }, []);
 
   const loadRaw = useCallback(
-    async (raw: unknown, label: string) => {
+    async (raw: unknown, label: string, sampleScenario = false) => {
       setBusy('Проверяем схему и связи');
       setError(null);
       try {
         const r = await api.validateProcess(raw);
-        accept(raw, r);
+        accept(raw, r, sampleScenario);
       } catch (e) {
         if (e instanceof ApiFailure) {
           if (e.kind === 'network') {
@@ -95,14 +97,14 @@ export function App() {
       setError(null);
       try {
         const raw = unwrapProcess(await api.sample(id));
-        await loadRaw(raw, `${id}.json`);
+        await loadRaw(raw, `${id}.json`, !!samples?.find((x) => x.id === id)?.has_scenario);
       } catch (e) {
         setBusy(null);
         if (e instanceof ApiFailure && e.kind === 'network') setBackendDown(true);
         setError({ kind: 'network', message: e instanceof Error ? e.message : 'Не удалось загрузить пример.' });
       }
     },
-    [loadRaw],
+    [loadRaw, samples],
   );
 
   if (loaded) {
@@ -113,6 +115,7 @@ export function App() {
         process={loaded.process}
         validation={loaded.validation}
         meta={meta}
+        sampleScenario={loaded.sampleScenario}
         onExit={() => {
           setLoaded(null);
           setBoot((b) => b + 1);

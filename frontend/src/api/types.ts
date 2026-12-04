@@ -247,6 +247,11 @@ export interface StepFacts {
   monthly_labor_hours: number;
   monthly_labor_cost_rub: number;
   already_automated: boolean;
+  /** Готовая строка доли ошибок от сервера («8%», «нет данных»). */
+  error_rate_display?: string;
+  automated_reason?: string | null;
+  role?: string;
+  material?: boolean;
 }
 
 export type RecommendationKind = 'automate' | 'assist' | 'organizational' | 'keep';
@@ -263,6 +268,10 @@ export interface EffectHypothesis {
   waiting_factor: number | null;
   waiting_assumption: string | null;
   status: 'hypothesis';
+  processing_min_after?: number | null;
+  waiting_min_after?: number | null;
+  monthly_labor_hours_saved?: number | null;
+  gross_labor_saving_rub_per_month?: number | null;
 }
 
 export interface Recommendation {
@@ -282,6 +291,9 @@ export interface Recommendation {
 export interface StepAnalysis {
   step_id: string;
   index: number;
+  name?: string;
+  /** Главное узкое место процесса по мнению сервера. */
+  main_bottleneck?: boolean;
   facts: StepFacts;
   signals: Signal[];
   recommendation: Recommendation;
@@ -292,6 +304,8 @@ export interface Verdict {
   title: string;
   summary: string;
   reasons: string[];
+  flagged_steps?: string[];
+  main_bottleneck_step_id?: string | null;
 }
 
 export type Settings = Record<string, number>;
@@ -304,6 +318,9 @@ export interface AnalyzeResponse {
   steps: StepAnalysis[];
   verdict: Verdict;
   suggested_scenario: Scenario;
+  /** Расчёт по предлагаемому сценарию — гипотеза. */
+  suggested_effect?: { to_be: Kpi; delta: CalcDelta; status?: string; note?: string } | null;
+  warnings?: ApiWarning[];
 }
 
 /* ---------- §2.6 /scenario/validate, /calculate ---------- */
@@ -312,6 +329,7 @@ export type ValueSource = 'unchanged' | 'value' | 'factor';
 
 export interface CalcStep {
   step_id: string;
+  name?: string;
   technology: Technology | null;
   as_is: { processing_min: number; waiting_min: number };
   to_be: { processing_min: number; waiting_min: number };
@@ -334,6 +352,7 @@ export interface CalcDelta {
   gross_labor_saving_rub_per_month: number;
   active_reduction_percent: number | null;
   cycle_reduction_percent: number | null;
+  waiting_reduction_percent?: number | null;
 }
 
 export interface CalcFormula {
@@ -353,6 +372,7 @@ export interface CalculateResponse {
     hourly_cost_rub: number;
     original: { monthly_volume: number; hourly_cost_rub: number };
     overridden: boolean;
+    overridden_fields?: string[];
   };
   as_is: Kpi;
   to_be: Kpi;

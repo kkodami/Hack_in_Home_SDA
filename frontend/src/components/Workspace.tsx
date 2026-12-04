@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { api, ApiFailure, isAbort } from '../api/client';
 import type { MetaView } from '../api/normalize';
-import type { AnalyzeResponse, ApiErrorItem, Process, Scenario, Settings, ValidateProcessResponse } from '../api/types';
+import type { AnalyzeResponse, ApiErrorItem, ApiWarning, Process, Scenario, Settings, ValidateProcessResponse } from '../api/types';
 import { useCalculate } from '../hooks/useCalculate';
 import { MOBILE_QUERY, useMediaQuery } from '../hooks/useMediaQuery';
 import { downloadJson, safeFileName } from '../lib/download';
-import { integer, plural } from '../lib/format';
+import { integer, money, plural } from '../lib/format';
 import {
   draftFromScenario,
   editorField,
@@ -18,8 +18,8 @@ import {
 } from '../lib/scenario';
 import { AnalysisView } from './AnalysisView';
 import { CalcView } from './CalcView';
-import { ErrorList, Spinner } from './common';
-import { IconAlert, IconApply, IconArrowLeft, IconCheck, IconDownload, IconPrint, IconReset, IconRules, IconUpload } from './Icons';
+import { ErrorList, Spinner, WarnSummary } from './common';
+import { IconAlert, IconApply, IconArrowLeft, IconCheck, IconDownload, IconInfo, IconPrint, IconReset, IconRules, IconUpload } from './Icons';
 import { KpiStrip } from './KpiStrip';
 import { MobileChain } from './MobileChain';
 import { PrintReport } from './PrintReport';
@@ -33,12 +33,12 @@ import { MAX_VARIANTS, VariantsView, type Variant } from './VariantsView';
 const NO_ERRORS: ApiErrorItem[] = [];
 
 type Tab = 'scheme' | 'analysis' | 'calc' | 'variants' | 'source';
-const TABS: { id: Tab; label: string }[] = [
+const TABS: { id: Tab; label: string; short?: string }[] = [
   { id: 'scheme', label: 'Схема' },
   { id: 'analysis', label: 'Анализ' },
   { id: 'calc', label: 'Расчёт' },
   { id: 'variants', label: 'Варианты' },
-  { id: 'source', label: 'Исходные данные' },
+  { id: 'source', label: 'Исходные данные', short: 'Данные' },
 ];
 
 interface Props {
@@ -46,10 +46,11 @@ interface Props {
   process: Process;
   validation: ValidateProcessResponse;
   meta: MetaView;
+  sampleScenario: boolean;
   onExit: () => void;
 }
 
-export function Workspace({ source, process, validation, meta, onExit }: Props) {
+export function Workspace({ source, process, validation, meta, sampleScenario, onExit }: Props) {
   const mobile = useMediaQuery(MOBILE_QUERY);
   const [tab, setTab] = useState<Tab>('scheme');
   const [selected, setSelected] = useState<string | null>(null);
@@ -129,21 +130,7 @@ export function Workspace({ source, process, validation, meta, onExit }: Props) 
   const views = useMemo<StepView[]>(() => {
     const byA = new Map(analysis?.steps.map((s) => [s.step_id, s]) ?? []);
     const byC = new Map(calc.data?.steps.map((s) => [s.step_id, s]) ?? []);
-    let maxW = -1;
-    let maxWId = '';
-    let maxA = -1;
-    let maxAId = '';
-    for (const s of process.steps) {
-      if (s.waiting_min > maxW) {
-        maxW = s.waiting_min;
-        maxWId = s.step_id;
-      }
-      if (s.processing_min > maxA) {
-        maxA = s.processing_min;
-        maxAId = s.step_id;
-      }
-    }
-    const single = process.steps.length < 2;
+    const bottleneckId = analysis?.verdict.main_bottleneck_step_id ?? null;
     return process.steps.map((step, index) => ({
       index,
       step,
@@ -151,8 +138,7 @@ export function Workspace({ source, process, validation, meta, onExit }: Props) 
       calc: byC.get(step.step_id),
       draft: draft.steps[step.step_id],
       hasError: !!stepErrors[step.step_id],
-      isMaxWait: !single && maxW > 0 && step.step_id === maxWId,
-      isMaxActive: !single && maxA > 0 && step.step_id === maxAId,
+      isBottleneck: !!byA.get(step.step_id)?.main_bottleneck || (bottleneckId !== null && step.step_id === bottleneckId),
       globalFactor: ser.globalApplied.includes(step.step_id),
     }));
   }, [process, analysis, calc.data, draft, stepErrors, ser.globalApplied]);
@@ -172,7 +158,7 @@ export function Workspace({ source, process, validation, meta, onExit }: Props) 
   const flash = (text: string, tone: 'ok' | 'warn' = 'ok') => setToast({ text, tone });
   useEffect(() => {
     if (!toast) return;
-    const t = window.setTimeout(() => setToast(null), 3200);
+    const t = window.setTimeout(() => setToast(null), 2600);
     return () => window.clearTimeout(t);
   }, [toast]);
 
@@ -207,10 +193,17 @@ export function Workspace({ source, process, validation, meta, onExit }: Props) 
     flash('Рекомендации применены к To-Be. Проверьте допущения по этапам.');
   };
 
+  /** Сбрасывает только изменения этапов и общий множитель; условия сравнения не трогает. */
   const resetScenario = () => {
     setActiveVariant(null);
-    setDraft(emptyDraft(process));
-    flash('Сценарий сброшен: To-Be = As-Is');
+    setDraft((prev) => ({ ...emptyDraft(process), volume: prev.volume, rate: prev.rate }));
+    flash('Изменения этапов сброшены');
+  };
+
+  const resetConditions = () => {
+    setActiveVariant(null);
+    setDraft((prev) => ({ ...prev, volume: null, rate: null }));
+    flash('Исходные объём и ставка возвращены');
   };
 
   const exportScenario = () => {
@@ -229,7 +222,21 @@ export function Workspace({ source, process, validation, meta, onExit }: Props) 
     flash('Сценарий загружен и проверен');
   };
 
-  const onSelect = useCallback((id: string) => setSelected((cur) => (cur === id ? cur : id)), []);
+  const opener = useRef<HTMLElement | null>(null);
+  const onSelect = useCallback((id: string) => {
+    const a = document.activeElement;
+    if (a instanceof HTMLElement && a !== document.body && !a.closest('.panel, .sheet')) opener.current = a;
+    setSelected((cur) => (cur === id ? cur : id));
+  }, []);
+  const closePanel = useCallback(() => {
+    const id = selected;
+    setSelected(null);
+    window.setTimeout(() => {
+      const el = opener.current;
+      if (el && el.isConnected) el.focus({ preventScroll: true });
+      else if (id) document.querySelector<HTMLElement>(`[data-step="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
+    }, 0);
+  }, [selected]);
 
   const selView = selected ? views.find((v) => v.step.step_id === selected) : undefined;
 
@@ -246,6 +253,19 @@ export function Workspace({ source, process, validation, meta, onExit }: Props) 
       document.getElementById(`tab-${TABS[n].id}`)?.focus();
     }
   };
+
+  const condOverridden = draft.volume !== null || draft.rate !== null;
+  const allWarnings = useMemo(() => {
+    const seen = new Set<string>();
+    const out: ApiWarning[] = [];
+    for (const w of [...(analysis?.warnings ?? []), ...(calc.data?.warnings ?? [])]) {
+      const k = `${w.code}|${w.path}|${w.message}`;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      out.push(w);
+    }
+    return out;
+  }, [analysis, calc.data]);
 
   const changedCount = calc.data?.steps.filter((s) => s.changed).length ?? 0;
   const draftCount = Object.keys(draft.steps).length;
@@ -318,18 +338,22 @@ export function Workspace({ source, process, validation, meta, onExit }: Props) 
             </span>
           ) : calc.failure ? (
             <span className="text-bad">{calc.failure.message}</span>
-          ) : draftCount === 0 && draft.volume === null && draft.rate === null ? (
-            <span>To-Be = As-Is. Рекомендации показаны как предложения — примените их или задайте свои допущения.</span>
+          ) : draftCount === 0 && draft.globalFactor === null ? (
+            <span>
+              {analysis?.verdict.status === 'no_changes_needed'
+                ? 'To-Be = As-Is. Анализ не нашёл этапов, которые нужно менять; свои допущения можно задать в панели этапа.'
+                : 'To-Be = As-Is. Рекомендации показаны как предложения — примените их или задайте свои допущения.'}
+            </span>
           ) : (
             <span>
               Сценарий: изменено {changedCount} из {process.steps.length} {plural(process.steps.length, 'этапа', 'этапов', 'этапов')}
               {draft.globalFactor !== null ? ' · общий множитель' : ''}
-              {draft.volume !== null || draft.rate !== null ? ' · сценарные условия' : ''}
+
             </span>
           )}
         </div>
         <div className="ws-scenario-actions">
-          <button type="button" className="btn btn-sm" onClick={resetScenario} disabled={draftCount === 0 && draft.globalFactor === null && draft.volume === null && draft.rate === null}>
+          <button type="button" className="btn btn-sm" onClick={resetScenario} disabled={draftCount === 0 && draft.globalFactor === null}>
             <IconReset />
             <span>Сбросить сценарий</span>
           </button>
@@ -345,15 +369,39 @@ export function Workspace({ source, process, validation, meta, onExit }: Props) 
         </div>
       </div>
 
+      {condOverridden ? (
+        <div className="cond-bar" role="status">
+          <IconInfo className="cond-icon" />
+          <div className="cond-text">
+            <b>Сценарные условия для обоих состояний:</b>{' '}
+            <span className={draft.volume !== null ? 'cond-changed' : ''}>
+              объём {integer(draft.volume ?? process.monthly_volume)} экз./мес
+              {draft.volume !== null ? <span className="muted"> (было {integer(process.monthly_volume)})</span> : null}
+            </span>
+            {', '}
+            <span className={draft.rate !== null ? 'cond-changed' : ''}>
+              ставка {money(draft.rate ?? process.hourly_cost_rub)} ₽/час
+              {draft.rate !== null ? <span className="muted"> (было {money(process.hourly_cost_rub)})</span> : null}
+            </span>
+            . Минуты на экземпляр от условий не зависят.
+          </div>
+          <button type="button" className="btn btn-sm" onClick={resetConditions}>
+            <IconReset />
+            <span>Вернуть исходные условия</span>
+          </button>
+        </div>
+      ) : null}
+
       {calc.failure && calc.failure.kind !== 'validation' && !calc.data ? (
-        <ErrorList title="Расчёт не выполнен" errors={calc.failure.errors} onRetry={() => setCalcNonce((n) => n + 1)} />
+        <ErrorList title="Расчёт не выполнен" errors={calc.failure.errors.length ? calc.failure.errors : [{ code: calc.failure.kind, path: '', message: calc.failure.message }]} onRetry={() => setCalcNonce((n) => n + 1)} />
       ) : (
         <KpiStrip calc={calc.data} stale={stale} pending={calc.pending} />
       )}
       {calc.failure && calc.failure.kind !== 'validation' && calc.data ? (
-        <ErrorList title="Последний пересчёт не выполнен" errors={calc.failure.errors} onRetry={() => setCalcNonce((n) => n + 1)} compact />
+        <ErrorList title="Последний пересчёт не выполнен" errors={calc.failure.errors.length ? calc.failure.errors : [{ code: calc.failure.kind, path: '', message: calc.failure.message }]} onRetry={() => setCalcNonce((n) => n + 1)} compact />
       ) : null}
       {generalErrors.length ? <ErrorList title="Сценарий не прошёл проверку" errors={generalErrors} compact /> : null}
+      <WarnSummary items={allWarnings} />
 
       <div className="ws-body">
         <div className="ws-main">
@@ -370,7 +418,14 @@ export function Workspace({ source, process, validation, meta, onExit }: Props) 
                 className={`tab${tab === t.id ? ' is-on' : ''}`}
                 onClick={() => setTab(t.id)}
               >
-                {t.label}
+                {mobile && t.short ? (
+                  <>
+                    {t.short}
+                    <span className="sr-only"> (исходные)</span>
+                  </>
+                ) : (
+                  t.label
+                )}
                 {t.id === 'analysis' && analysis ? (
                   <span className={`tab-badge ${analysis.verdict.status === 'no_changes_needed' ? 'is-good' : ''}`}>
                     {analysis.verdict.status === 'no_changes_needed' ? <IconCheck size={12} /> : analysis.steps.filter((s) => s.signals.length).length}
@@ -397,6 +452,7 @@ export function Workspace({ source, process, validation, meta, onExit }: Props) 
             ) : null}
             {tab === 'analysis' ? (
               <AnalysisView
+                process={process}
                 analysis={analysis}
                 pending={anaPending}
                 errors={anaErr}
@@ -474,7 +530,7 @@ export function Workspace({ source, process, validation, meta, onExit }: Props) 
             mobile={mobile}
             onChange={(d) => setStep(selView.step.step_id, d)}
             onAccept={() => acceptStep(selView.step.step_id)}
-            onClose={() => setSelected(null)}
+            onClose={closePanel}
           />
         ) : null}
       </div>
@@ -485,7 +541,7 @@ export function Workspace({ source, process, validation, meta, onExit }: Props) 
         </div>
       ) : null}
 
-      {loadOpen ? <ScenarioLoadModal source={source} processId={process.process_id} onClose={() => setLoadOpen(false)} onLoaded={onLoadedScenario} /> : null}
+      {loadOpen ? <ScenarioLoadModal source={source} processId={process.process_id} hasSample={sampleScenario} onClose={() => setLoadOpen(false)} onLoaded={onLoadedScenario} /> : null}
 
       {toast ? (
         <div className={`toast toast-${toast.tone}`} role="status">

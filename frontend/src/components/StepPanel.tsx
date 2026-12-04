@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, type ReactNode } from 'react';
 import { KIND_LABEL, techName, toList, type MetaView } from '../api/normalize';
-import { TECHNOLOGIES, type StepOverride, type Technology } from '../api/types';
-import { factor, hours, minutes, money, pct, rate } from '../lib/format';
+import { TECHNOLOGIES, type StepFacts, type StepOverride, type Technology } from '../api/types';
+import { factor, hours, isNum, minutes, money, pct, rate } from '../lib/format';
 import { AUTOMATION_FREE, emptyMetric, type MetricDraft, type Mode, type StepDraft } from '../lib/scenario';
 import { Field, Seg } from './common';
 import { IconAlert, IconApply, IconClose, IconEye, IconLock, IconPersonCheck, IconReset } from './Icons';
@@ -76,7 +76,7 @@ export function StepPanel(p: Props) {
             <dl className="facts">
               <Fact k="Активное время" v={`${minutes(s.processing_min)} мин`} />
               <Fact k="Ожидание" v={`${minutes(s.waiting_min)} мин`} />
-              <Fact k="Доля ошибок" v={rate(s.error_rate)} />
+              <Fact k="Доля ошибок" v={a?.facts.error_rate_display ?? rate(s.error_rate)} />
               {a ? (
                 <>
                   <Fact k="Доля в активном времени" v={pct(a.facts.active_share_pct)} />
@@ -112,7 +112,7 @@ export function StepPanel(p: Props) {
                 ) : (
                   <p className="muted small">Сигналов по порогам нет.</p>
                 )}
-                <RecBody rec={rec} meta={meta} />
+                <RecBody rec={rec} meta={meta} facts={a.facts} />
               </>
             )}
           </Block>
@@ -148,7 +148,7 @@ function Fact({ k, v }: { k: string; v: string }) {
   );
 }
 
-export function RecBody({ rec, meta }: { rec: NonNullable<StepView['analysis']>['recommendation']; meta: MetaView }) {
+export function RecBody({ rec, meta, facts }: { rec: NonNullable<StepView['analysis']>['recommendation']; meta: MetaView; facts?: StepFacts }) {
   const eh = rec.effect_hypothesis;
   return (
     <div className="recbody">
@@ -223,7 +223,28 @@ export function RecBody({ rec, meta }: { rec: NonNullable<StepView['analysis']>[
       {rec.policy_note ? <p className="rb-policy">{rec.policy_note}</p> : null}
       {eh && (eh.processing_factor !== null || eh.waiting_factor !== null) ? (
         <div className="rb rb-hyp">
-          <div className="rb-k">Гипотеза эффекта</div>
+          <div className="rb-k">
+            Гипотеза эффекта <span className="tag tag-hyp">гипотеза</span>
+          </div>
+          {facts && (isNum(eh.processing_min_after) || isNum(eh.gross_labor_saving_rub_per_month)) ? (
+            <p className="hyp-line">
+              {eh.processing_factor !== null && isNum(eh.processing_min_after) ? (
+                <>
+                  работа {minutes(facts.processing_min)} → <b>{minutes(eh.processing_min_after)}</b> мин
+                </>
+              ) : null}
+              {eh.waiting_factor !== null && isNum(eh.waiting_min_after) ? (
+                <>
+                  {eh.processing_factor !== null ? ', ' : ''}ожидание {minutes(facts.waiting_min)} → <b>{minutes(eh.waiting_min_after)}</b> мин
+                </>
+              ) : null}
+              {isNum(eh.gross_labor_saving_rub_per_month) && eh.gross_labor_saving_rub_per_month !== 0 ? (
+                <>
+                  , ≈ <b>{money(eh.gross_labor_saving_rub_per_month)} ₽/мес</b>
+                </>
+              ) : null}
+            </p>
+          ) : null}
           <ul>
             {eh.processing_factor !== null ? (
               <li>

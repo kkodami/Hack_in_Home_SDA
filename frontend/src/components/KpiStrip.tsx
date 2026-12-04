@@ -1,6 +1,5 @@
 import type { CalculateResponse, Kpi } from '../api/types';
 import { hours, minutes, money, pct, signed } from '../lib/format';
-import { IconArrowRight } from './Icons';
 
 interface Item {
   key: keyof Kpi;
@@ -51,15 +50,11 @@ export function KpiStrip({ calc, stale, pending }: { calc: CalculateResponse | n
             <div className="kpi-label">
               {i.label} <span className="kpi-unit">{i.unit}</span>
             </div>
-            <div className="kpi-vals">
-              <span className="kpi-asis" title="As-Is">
-                {i.f(a)}
-              </span>
-              <IconArrowRight size={14} className="kpi-arrow" />
-              <span className="kpi-tobe" title="To-Be">
-                {i.f(b)}
-              </span>
+            <div className="kpi-tobe">
+              <span className="sr-only">To-Be: </span>
+              {i.f(b)}
             </div>
+            <div className="kpi-asis">As-Is {i.f(a)}</div>
             <div className={`kpi-delta kpi-${tone}`}>
               {tone === 'flat' ? 'без изменений' : signed(d, i.f)}
               {i.pctKey && tone !== 'flat' ? <span className="kpi-pct">{p === null || p === undefined ? 'доля не определена' : `${signed(-p, (n) => pct(n))}`}</span> : null}

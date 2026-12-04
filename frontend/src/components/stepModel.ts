@@ -9,8 +9,8 @@ export interface StepView {
   calc: CalcStep | undefined;
   draft: StepDraft | undefined;
   hasError: boolean;
-  isMaxWait: boolean;
-  isMaxActive: boolean;
+  /** Главное узкое место — по полю сервера steps[].main_bottleneck / verdict.main_bottleneck_step_id. */
+  isBottleneck: boolean;
   globalFactor: boolean;
 }
 

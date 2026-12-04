@@ -34,13 +34,16 @@ export function PolicyMark({ policy, name }: { policy: AutomationPolicy; name: s
   return null;
 }
 
+export const SEV: Record<string, string> = { high: 'высокая', medium: 'средняя', low: 'низкая' };
+
 export function SignalChips({ signals, max = 4 }: { signals: Signal[]; max?: number }) {
   if (!signals.length) return null;
   return (
     <span className="chips">
       {signals.slice(0, max).map((s) => (
-        <span key={s.code} className={`chip chip-sig sev-${s.severity}`} title={`${s.title}: ${s.evidence}`}>
+        <span key={s.code} className={`chip chip-sig sev-${s.severity}`} title={`${s.title} · значимость: ${SEV[s.severity] ?? s.severity}. ${s.evidence}`}>
           {SIGNAL_SHORT[s.code] ?? s.title}
+          <span className="sr-only">, значимость {SEV[s.severity] ?? s.severity}</span>
         </span>
       ))}
     </span>

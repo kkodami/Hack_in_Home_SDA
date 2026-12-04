@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import type { CalculateResponse } from '../api/types';
-import { hours, minutes, money } from '../lib/format';
+import { hours, integer, minutes, money } from '../lib/format';
 import type { ScenarioDraft } from '../lib/scenario';
-import { IconPlus, IconTrash } from './Icons';
+import { IconAlert, IconPlus, IconTrash } from './Icons';
 
 export interface Variant {
   id: number;
@@ -30,6 +30,10 @@ export function VariantsView(p: Props) {
   if (p.current) rows.push({ key: 'cur', name: 'Текущий сценарий', calc: p.current, id: null });
   for (const v of p.variants) rows.push({ key: `v${v.id}`, name: v.name, calc: v.calc, id: v.id });
   const base = p.current ?? p.variants[0]?.calc ?? null;
+  const condKey = (c: CalculateResponse) => `${c.context.monthly_volume}|${c.context.hourly_cost_rub}`;
+  const mixed = new Set(rows.map((r) => condKey(r.calc))).size > 1;
+  const mixedVol = new Set(rows.map((r) => r.calc.context.monthly_volume)).size > 1;
+  const mixedRate = new Set(rows.map((r) => r.calc.context.hourly_cost_rub)).size > 1;
 
   return (
     <div className="stack-16">
@@ -83,12 +87,29 @@ export function VariantsView(p: Props) {
             </span>
           ) : null}
         </div>
+        {mixed ? (
+          <div className="notice notice-bad" role="alert">
+            <IconAlert className="notice-icon" />
+            <div>
+              <div className="notice-title">Условия вариантов различаются — рубли и часы несопоставимы</div>
+              <div className="small">
+                Варианты посчитаны при разном объёме или ставке. Сравнивайте минуты на экземпляр; для сравнения денег приведите варианты к одинаковым условиям.
+              </div>
+            </div>
+          </div>
+        ) : null}
         {rows.length ? (
           <div className="table-wrap">
             <table className="table table-cards">
               <thead>
                 <tr>
                   <th scope="col">Вариант</th>
+                  <th scope="col" className="num">
+                    Объём, экз./мес
+                  </th>
+                  <th scope="col" className="num">
+                    Ставка, ₽/ч
+                  </th>
                   <th scope="col" className="num">
                     Работа, мин
                   </th>
@@ -120,6 +141,12 @@ export function VariantsView(p: Props) {
                       <td data-label="Вариант">
                         <b>{r.name}</b>
                         {r.calc.context.overridden ? <span className="cell-sub">сценарные условия</span> : null}
+                      </td>
+                      <td data-label="Объём, экз./мес" className={`num${mixedVol ? ' cell-cond' : ''}`}>
+                        {integer(r.calc.context.monthly_volume)}
+                      </td>
+                      <td data-label="Ставка, ₽/ч" className={`num${mixedRate ? ' cell-cond' : ''}`}>
+                        {money(r.calc.context.hourly_cost_rub)}
                       </td>
                       <td data-label="Работа, мин" className="num">
                         {minutes(r.calc.to_be.active_minutes)}

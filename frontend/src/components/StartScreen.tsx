@@ -3,7 +3,7 @@ import type { ApiErrorItem, SampleInfo } from '../api/types';
 import { readTextFile } from '../lib/download';
 import { integer, plural } from '../lib/format';
 import { ErrorList, Spinner } from './common';
-import { IconAlert, IconArrowRight, IconFile, IconRules, IconTable, IconUpload } from './Icons';
+import { IconAlert, IconArrowRight, IconChevronDown, IconFile, IconRules, IconTable, IconUpload } from './Icons';
 
 export type StartError =
   | { kind: 'parse'; fileName: string; detail: string }
@@ -29,6 +29,7 @@ export function StartScreen(p: Props) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [drag, setDrag] = useState(false);
   const inputId = useId();
+  const firstSample = p.samples?.[0];
 
   const take = async (file: File | undefined) => {
     if (!file) return;
@@ -63,11 +64,20 @@ export function StartScreen(p: Props) {
             </span>
             <span className="brand-name">AI Process Architect</span>
           </div>
-          <h1 className="start-title">Анализ бизнес-процесса: от As-Is к To-Be на том же графе</h1>
+          <h1 className="start-title">Найдите узкие места процесса и оцените эффект изменений</h1>
           <p className="start-lead">
-            Загрузите JSON линейного процесса. Сервис проверит схему и связи, найдёт узкие места по раскрытым порогам, предложит технологии с учётом
-            политики автоматизации и посчитает условный эффект по опубликованным формулам. Исходные данные не изменяются.
+            Загрузите описание линейного процесса — сервис по раскрытым правилам покажет, какие этапы стоит автоматизировать, а какие оставить, и посчитает
+            To-Be на том же графе.
           </p>
+          {firstSample ? (
+            <div className="start-cta">
+              <button type="button" className="btn" onClick={() => p.onSample(firstSample.id)} disabled={!!p.busy}>
+                <span>Открыть пример {firstSample.id}</span>
+                <IconArrowRight />
+              </button>
+              <span className="muted small">или загрузите свой файл ниже</span>
+            </div>
+          ) : null}
         </header>
 
         {p.backendDown ? (
@@ -104,7 +114,10 @@ export function StartScreen(p: Props) {
               <div className="dropzone-icon" aria-hidden="true">
                 <IconUpload size={22} />
               </div>
-              <div className="dropzone-title">Перетащите JSON процесса сюда</div>
+              <div className="dropzone-title">
+                <span className="dz-desk">Перетащите JSON процесса сюда</span>
+                <span className="dz-mob">Загрузите JSON процесса</span>
+              </div>
               <div className="dropzone-sub">Формат — process.schema.json, до 256 КБ. Файл читается в браузере и отправляется только на ваш сервер анализа.</div>
               <input
                 ref={inputRef}
@@ -135,6 +148,21 @@ export function StartScreen(p: Props) {
             </div>
 
             {p.error ? <StartErrorView error={p.error} /> : null}
+
+            <ol className="howto" aria-label="Как это работает">
+              <li>
+                <b>Проверка</b>
+                <span>Схема JSON и связи этапов; ошибки — с путём и подсказкой.</span>
+              </li>
+              <li>
+                <b>Анализ</b>
+                <span>Сигналы по порогам, вердикт и технология для каждого этапа с учётом политики.</span>
+              </li>
+              <li>
+                <b>To-Be</b>
+                <span>Ваши допущения по этапам, расчёт по формулам, сравнение вариантов и отчёт.</span>
+              </li>
+            </ol>
           </section>
 
           <aside className="start-side">
@@ -167,13 +195,14 @@ export function StartScreen(p: Props) {
                 </ul>
               )}
             </section>
-            <section className="card card-pad engine-note">
-              <div className="engine-note-head">
+            <details className="card card-pad engine-note">
+              <summary className="engine-note-head">
                 <IconRules />
                 <span>Движок: правила, без LLM</span>
-              </div>
+                <IconChevronDown className="engine-chev" />
+              </summary>
               <p>{p.disclosure}</p>
-            </section>
+            </details>
           </aside>
         </div>
       </div>

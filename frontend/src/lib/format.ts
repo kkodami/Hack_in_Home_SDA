@@ -3,7 +3,7 @@
 const MINUS = '−';
 
 const fmtMin = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 });
-const fmt2 = new Intl.NumberFormat('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const fmt2 = new Intl.NumberFormat('ru-RU', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
 const fmtPct = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 });
 const fmtInt = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 });
 
@@ -32,12 +32,12 @@ export function integer(x: number | null | undefined): string {
 }
 
 export function pct(x: number | null | undefined): string {
-  return isNum(x) ? `${fix(fmtPct.format(x))} %` : 'не определено';
+  return isNum(x) ? `${fix(fmtPct.format(x))}%` : 'не определено';
 }
 
 /** error_rate 0.08 → «8 %». */
 export function rate(x: number | null | undefined): string {
-  return isNum(x) ? `${fix(fmtPct.format(x * 100))} %` : 'нет данных';
+  return isNum(x) ? `${fix(fmtPct.format(x * 100))}%` : 'нет данных';
 }
 
 export function factor(x: number | null | undefined): string {

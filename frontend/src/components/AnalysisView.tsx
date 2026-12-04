@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { KIND_LABEL, THRESHOLD_TITLE, techName, type MetaView } from '../api/normalize';
-import type { AnalyzeResponse, ApiErrorItem, MetaThreshold, Settings } from '../api/types';
-import { minutes, numToInput, parseNum, rate } from '../lib/format';
+import type { AnalyzeResponse, ApiErrorItem, MetaThreshold, Process, Settings } from '../api/types';
+import { hours, integer, isNum, minutes, money, numToInput, parseNum, pct, rate, signed } from '../lib/format';
 import { ErrorList, Spinner } from './common';
 import { IconApply, IconCheck, IconChevronDown, IconReset, IconRules } from './Icons';
 import { PolicyMark, SignalChips } from './StepBits';
@@ -9,6 +9,7 @@ import { RecBody } from './StepPanel';
 import type { StepView } from './stepModel';
 
 interface Props {
+  process: Process;
   analysis: AnalyzeResponse | null;
   pending: boolean;
   errors: ApiErrorItem[] | null;
@@ -42,12 +43,12 @@ export function AnalysisView(p: Props) {
           {good ? <IconCheck size={22} /> : <IconRules size={22} />}
         </div>
         <div className="verdict-main">
-          <div className="verdict-kicker">{good ? 'Вердикт: изменения не требуются' : `Вердикт: есть что улучшить · ${withRec} из ${p.views.length} этапов`}</div>
+          <div className="verdict-kicker">{good ? 'Вердикт анализа' : `Вердикт: есть что улучшить · ${withRec} из ${p.views.length} этапов`}</div>
           <h2 id="verdict-title" className="verdict-title">
             {a.verdict.title}
           </h2>
           <p className="verdict-summary">{a.verdict.summary}</p>
-          {a.verdict.reasons.length ? (
+          {a.verdict.reasons.length && !a.verdict.reasons.every((r) => a.verdict.summary.includes(r.replace(/\.$/, ''))) ? (
             <ul className="verdict-reasons">
               {a.verdict.reasons.map((r, i) => (
                 <li key={i}>{r}</li>
@@ -74,6 +75,8 @@ export function AnalysisView(p: Props) {
           </div>
         ) : null}
       </section>
+
+      {a.suggested_effect && !good ? <SuggestedEffect a={a} volume={p.process.monthly_volume} rate={p.process.hourly_cost_rub} /> : null}
 
       <section className="card" aria-labelledby="sig-h">
         <div className="card-head">
@@ -114,6 +117,7 @@ export function AnalysisView(p: Props) {
                         {v.step.name}
                       </button>
                       <span className="cell-sub">
+                        {v.isBottleneck ? <span className="flag flag-bottleneck">Узкое место</span> : null}
                         {v.step.role} <PolicyMark policy={v.step.automation_policy} name={p.meta.policies[v.step.automation_policy] ?? ''} />
                       </span>
                     </td>
@@ -124,7 +128,7 @@ export function AnalysisView(p: Props) {
                       {minutes(v.step.waiting_min)}
                     </td>
                     <td data-label="Ошибки" className="num">
-                      {rate(v.step.error_rate)}
+                      {v.analysis?.facts.error_rate_display ?? rate(v.step.error_rate)}
                     </td>
                     <td data-label="Сигналы">{v.analysis?.signals.length ? <SignalChips signals={v.analysis.signals} /> : <span className="muted">нет</span>}</td>
                     <td data-label="Предложение">
@@ -173,7 +177,7 @@ export function AnalysisView(p: Props) {
                     ))}
                   </ul>
                 ) : null}
-                <RecBody rec={r} meta={p.meta} />
+                <RecBody rec={r} meta={p.meta} facts={v.analysis.facts} />
                 <div className="row gap-8 wrap">
                   {!keep ? (
                     <button type="button" className="btn btn-sm btn-primary" onClick={() => p.onAcceptStep(v.step.step_id)}>
@@ -193,6 +197,49 @@ export function AnalysisView(p: Props) {
 
       <Thresholds meta={p.meta} applied={a.settings} custom={p.settings} onApply={p.onSettings} errors={p.errors} pending={p.pending} />
     </div>
+  );
+}
+
+function SuggestedEffect({ a, volume, rate }: { a: AnalyzeResponse; volume: number; rate: number }) {
+  const e = a.suggested_effect!;
+  const rows: { label: string; from: number; to: number; f: (n: number) => string; unit: string; p?: number | null }[] = [
+    { label: 'Активное время', from: a.as_is.active_minutes, to: e.to_be.active_minutes, f: minutes, unit: 'мин', p: e.delta.active_reduction_percent },
+    { label: 'Ожидание', from: a.as_is.waiting_minutes, to: e.to_be.waiting_minutes, f: minutes, unit: 'мин', p: e.delta.waiting_reduction_percent },
+    { label: 'Цикл', from: a.as_is.cycle_minutes, to: e.to_be.cycle_minutes, f: minutes, unit: 'мин', p: e.delta.cycle_reduction_percent },
+    { label: 'Трудозатраты', from: a.as_is.monthly_labor_hours, to: e.to_be.monthly_labor_hours, f: hours, unit: 'ч/мес' },
+  ];
+  return (
+    <section className="card" aria-labelledby="pot-h">
+      <div className="card-head">
+        <h2 id="pot-h" className="card-title">
+          Потенциал предложенного сценария
+        </h2>
+        <span className="tag tag-hyp">гипотеза</span>
+      </div>
+      <div className="card-pad pot">
+        <div className="pot-hero">
+          <div className="pot-k">Условная валовая экономия</div>
+          <div className="pot-num">
+            ≈ {money(e.delta.gross_labor_saving_rub_per_month)} <span>₽/мес</span>
+          </div>
+          <div className="small muted">если применить все рекомендации с их множителями</div>
+        </div>
+        <dl className="pot-grid">
+          {rows.map((r) => (
+            <div key={r.label}>
+              <dt>{r.label}</dt>
+              <dd>
+                {r.f(r.from)} → <b>{r.f(r.to)}</b> {r.unit}
+                {isNum(r.p) ? <span className="pot-pct"> {signed(-r.p, (n) => pct(n))}</span> : null}
+              </dd>
+            </div>
+          ))}
+        </dl>
+        <p className="small muted pot-note">
+          Считается при исходных условиях процесса: объём {integer(volume)} экз./мес, ставка {money(rate)} ₽/час.{e.note ? ` ${e.note}` : ''}
+        </p>
+      </div>
+    </section>
   );
 }
 

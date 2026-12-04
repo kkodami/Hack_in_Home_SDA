@@ -77,6 +77,30 @@ export function Warnings({ items, title = 'Предупреждения' }: { it
   );
 }
 
+/** Ненавязчивый свёрнутый список предупреждений сервера. */
+export function WarnSummary({ items }: { items: ApiWarning[] }) {
+  if (!items.length) return null;
+  return (
+    <details className="warnsum">
+      <summary>
+        <IconInfo size={15} />
+        <span>
+          {items.length === 1 ? 'Предупреждение сервера' : `Предупреждения сервера: ${items.length}`}
+          <span className="muted"> — не мешают расчёту</span>
+        </span>
+      </summary>
+      <ul>
+        {items.map((w, i) => (
+          <li key={`${w.code}-${w.path}-${i}`}>
+            {w.message}
+            {w.path ? <code className="warnsum-path">{w.path}</code> : null}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
 export function Modal({
   title,
   onClose,

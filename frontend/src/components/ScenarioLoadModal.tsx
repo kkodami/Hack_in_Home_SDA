@@ -5,20 +5,36 @@ import { readTextFile } from '../lib/download';
 import { ErrorList, Modal, Spinner } from './common';
 import { IconFile } from './Icons';
 
-export function ScenarioLoadModal({ source, processId, onClose, onLoaded }: { source: unknown; processId: string; onClose: () => void; onLoaded: (s: Scenario) => void }) {
+export function ScenarioLoadModal({
+  source,
+  processId,
+  hasSample,
+  onClose,
+  onLoaded,
+}: {
+  source: unknown;
+  processId: string;
+  hasSample: boolean;
+  onClose: () => void;
+  onLoaded: (s: Scenario) => void;
+}) {
   const fileRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [errors, setErrors] = useState<{ title: string; list: ApiErrorItem[] } | null>(null);
   const [sample, setSample] = useState<unknown>(undefined);
 
   useEffect(() => {
+    if (!hasSample) {
+      setSample(null);
+      return;
+    }
     const ctrl = new AbortController();
     api
       .sampleScenario(processId, ctrl.signal)
       .then((s) => setSample(unwrapScenario(s)))
       .catch(() => setSample(null));
     return () => ctrl.abort();
-  }, [processId]);
+  }, [processId, hasSample]);
 
   const check = async (raw: unknown, label: string) => {
     setBusy('Проверяем сценарий');

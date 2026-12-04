@@ -1,7 +1,15 @@
 import { KIND_LABEL, techName, type MetaView } from '../api/normalize';
 import type { AnalyzeResponse, CalculateResponse, Process } from '../api/types';
-import { factor, hours, integer, minutes, money, pct, rate, signed } from '../lib/format';
+import { factor, hours, integer, isNum, minutes, money, pct, plural, rate, signed } from '../lib/format';
 import type { StepView } from './stepModel';
+
+const STATE: Record<string, string> = { as_is: 'As-Is:', to_be: 'To-Be:', delta: 'Разница:' };
+
+/** Строка, гарантированно заканчивающаяся одной точкой. */
+function sentence(t: string): string {
+  const x = t.trim().replace(/[.;\s]+$/, '');
+  return x ? `${x}.` : '';
+}
 
 /** Версия для печати (window.print → PDF). На экране скрыта. */
 export function PrintReport({
@@ -32,9 +40,17 @@ export function PrintReport({
         <div className="pr-kicker">AI Process Architect · отчёт по процессу</div>
         <h1>{process.name}</h1>
         <div className="pr-meta">
-          {process.process_id} · {integer(process.steps.length)} этапов · сценарий: {scenarioName}
-          {calc ? ` · объём ${integer(calc.context.monthly_volume)} экз./мес, ставка ${money(calc.context.hourly_cost_rub)} ₽/час${calc.context.overridden ? ' (сценарные условия для обоих состояний)' : ''}` : ''}
+          {process.process_id} · {integer(process.steps.length)} {plural(process.steps.length, 'этап', 'этапа', 'этапов')} · сценарий To-Be: {scenarioName}
         </div>
+        {calc ? (
+          <div className="pr-meta">
+            Условия сравнения: объём {integer(calc.context.monthly_volume)} экз./мес, ставка {money(calc.context.hourly_cost_rub)} ₽/час
+            {calc.context.overridden
+              ? ` — сценарные, применены к обоим состояниям (исходно ${integer(calc.context.original.monthly_volume)} экз./мес, ${money(calc.context.original.hourly_cost_rub)} ₽/час)`
+              : ' — исходные из JSON процесса'}
+            .
+          </div>
+        ) : null}
         <p className="pr-engine">{(analysis?.engine ?? meta.engine).disclosure}</p>
       </header>
 
@@ -45,9 +61,9 @@ export function PrintReport({
             <thead>
               <tr>
                 <th>Показатель</th>
-                <th>As-Is</th>
-                <th>To-Be</th>
-                <th>Разница</th>
+                <th className="pr-num">As-Is</th>
+                <th className="pr-num">To-Be</th>
+                <th className="pr-num">Разница</th>
               </tr>
             </thead>
             <tbody>
@@ -56,9 +72,9 @@ export function PrintReport({
                   <td>
                     {label}, {u}
                   </td>
-                  <td>{f(calc.as_is[k])}</td>
-                  <td>{f(calc.to_be[k])}</td>
-                  <td>{signed(calc.to_be[k] - calc.as_is[k], f)}</td>
+                  <td className="pr-num">{f(calc.as_is[k])}</td>
+                  <td className="pr-num">{f(calc.to_be[k])}</td>
+                  <td className="pr-num">{signed(calc.to_be[k] - calc.as_is[k], f)}</td>
                 </tr>
               ))}
             </tbody>
@@ -67,7 +83,10 @@ export function PrintReport({
             Условная валовая экономия трудозатрат: <b>{money(calc.delta.gross_labor_saving_rub_per_month)} ₽/мес</b> ({hours(calc.delta.monthly_labor_hours_saved)} ч/мес).
             Сокращение активного времени: {pct(calc.delta.active_reduction_percent)}, цикла: {pct(calc.delta.cycle_reduction_percent)}.
           </p>
-          <p className="pr-note">Не ROI: без затрат на разработку, лицензии, инфраструктуру и сопровождение. Параметры To-Be — гипотезы, не доказанный эффект.</p>
+          <p className="pr-note pr-disclaimer">
+            Гипотеза, не ROI: это условная валовая экономия трудозатрат без затрат на разработку, лицензии, инфраструктуру и сопровождение. Параметры To-Be — допущения
+            до пилота, а не доказанный эффект.
+          </p>
         </section>
       ) : null}
 
@@ -89,7 +108,16 @@ export function PrintReport({
 
       <section>
         <h2>Этапы: As-Is → To-Be</h2>
-        <table className="pr-table">
+        <table className="pr-table pr-steps">
+          <colgroup>
+            <col style={{ width: '4%' }} />
+            <col style={{ width: '22%' }} />
+            <col style={{ width: '15%' }} />
+            <col style={{ width: '27%' }} />
+            <col style={{ width: '14%' }} />
+            <col style={{ width: '9%' }} />
+            <col style={{ width: '9%' }} />
+          </colgroup>
           <thead>
             <tr>
               <th>#</th>
@@ -98,7 +126,7 @@ export function PrintReport({
               <th>Сигналы</th>
               <th>Технология To-Be</th>
               <th>Работа, мин</th>
-              <th>Ожидание, мин</th>
+              <th>Ожид., мин</th>
             </tr>
           </thead>
           <tbody>
@@ -107,6 +135,7 @@ export function PrintReport({
                 <td>{v.index + 1}</td>
                 <td>
                   {v.step.name}
+                  {v.isBottleneck ? <b> · узкое место</b> : null}
                   <div className="pr-sub">
                     {v.step.role}, ошибки {rate(v.step.error_rate)}
                   </div>
@@ -137,9 +166,9 @@ export function PrintReport({
                 return (
                   <li key={s.step_id}>
                     <b>{v?.step.name ?? s.step_id}</b> ({techName(meta, s.technology)}).
-                    {s.processing_assumption ? ` Работа${s.processing_factor !== null ? ` ${factor(s.processing_factor)}` : ''}: ${s.processing_assumption}` : ''}
-                    {s.waiting_assumption ? ` Ожидание${s.waiting_factor !== null ? ` ${factor(s.waiting_factor)}` : ''}: ${s.waiting_assumption}` : ''}
-                    {s.human_control ? ` Контроль человека: ${s.human_control}` : ''}
+                    {s.processing_assumption ? ` Работа ${minutes(s.as_is.processing_min)} → ${minutes(s.to_be.processing_min)} мин${s.processing_factor !== null ? ` (${factor(s.processing_factor)})` : ''}: ${sentence(s.processing_assumption)}` : ''}
+                    {s.waiting_assumption ? ` Ожидание ${minutes(s.as_is.waiting_min)} → ${minutes(s.to_be.waiting_min)} мин${s.waiting_factor !== null ? ` (${factor(s.waiting_factor)})` : ''}: ${sentence(s.waiting_assumption)}` : ''}
+                    {s.human_control ? ` Контроль человека: ${sentence(s.human_control)}` : ''}
                   </li>
                 );
               })}
@@ -155,14 +184,22 @@ export function PrintReport({
               .filter((v) => v.analysis && v.analysis.recommendation.kind !== 'keep')
               .map((v) => {
                 const r = v.analysis!.recommendation;
+                const eh = r.effect_hypothesis;
                 return (
                   <li key={v.step.step_id}>
                     <b>
                       {v.index + 1}. {v.step.name}: {KIND_LABEL[r.kind] ?? r.kind}, {techName(meta, r.technology)}.
                     </b>{' '}
-                    {r.problem} {r.rationale}
-                    {r.limitations.length ? ` Ограничения: ${r.limitations.join('; ')}.` : ''}
-                    {r.human_control ? ` Контроль человека: ${r.human_control}` : ''}
+                    {sentence(r.rationale)}
+                    {r.limitations.length ? ` Ограничения: ${r.limitations.map(sentence).join(' ')}` : ''}
+                    {r.human_control ? ` Контроль человека: ${sentence(r.human_control)}` : ''}
+                    {eh && isNum(eh.processing_min_after) && eh.processing_factor !== null ? (
+                      <div className="pr-sub">
+                        Гипотеза эффекта: работа {minutes(v.step.processing_min)} → {minutes(eh.processing_min_after)} мин
+                        {eh.waiting_factor !== null && isNum(eh.waiting_min_after) ? `, ожидание ${minutes(v.step.waiting_min)} → ${minutes(eh.waiting_min_after)} мин` : ''}
+                        {isNum(eh.gross_labor_saving_rub_per_month) ? `, ≈ ${money(eh.gross_labor_saving_rub_per_month)} ₽/мес` : ''} (до пилота).
+                      </div>
+                    ) : null}
                   </li>
                 );
               })}
@@ -174,9 +211,9 @@ export function PrintReport({
         <section>
           <h2>Формулы</h2>
           <ul className="pr-list pr-mono">
-            {calc.formulas.map((f, i) => (
-              <li key={`${f.id}-${i}`}>
-                {f.expression} = {f.substitution} = {f.result === null ? 'не определено' : minutes(f.result)}
+            {calc.formulas.map((f) => (
+              <li key={`${f.state ?? 'all'}:${f.id}`}>
+                <span className="pr-fstate">{STATE[f.state ?? ''] ?? ''}</span> {f.expression} = {f.substitution} = {f.result === null ? 'не определено' : minutes(f.result)}
               </li>
             ))}
           </ul>

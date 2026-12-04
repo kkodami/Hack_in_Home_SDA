@@ -20,7 +20,8 @@ export function MobileChain({ views, meta, scale, selected, onSelect }: { views:
           <li key={s.step_id} className="mchain-item">
             <button
               type="button"
-              className={`mcard${selected === s.step_id ? ' is-selected' : ''}${v.hasError ? ' has-error' : ''}`}
+              data-step={s.step_id}
+              className={`mcard${selected === s.step_id ? ' is-selected' : ''}${v.hasError ? ' has-error' : ''}${v.isBottleneck ? ' is-bottleneck' : ''}`}
               onClick={() => onSelect(s.step_id)}
               aria-label={`Этап ${i + 1}: ${s.name}. Открыть панель этапа`}
             >
@@ -30,12 +31,11 @@ export function MobileChain({ views, meta, scale, selected, onSelect }: { views:
                 <PolicyMark policy={s.automation_policy} name={meta.policies[s.automation_policy] ?? s.automation_policy} />
               </span>
               <span className="gnode-sub">
-                {s.role} · {meta.actionTypes[s.action_type] ?? s.action_type} · ошибки {rate(s.error_rate)}
+                {s.role} · {meta.actionTypes[s.action_type] ?? s.action_type} · ошибки {v.analysis?.facts.error_rate_display ?? rate(s.error_rate)}
               </span>
-              {v.isMaxWait || v.isMaxActive || v.analysis?.signals.length ? (
+              {v.isBottleneck || v.analysis?.signals.length ? (
                 <span className="mcard-tags">
-                  {v.isMaxWait ? <span className="flag flag-wait">Макс. ожидание</span> : null}
-                  {v.isMaxActive ? <span className="flag flag-active">Макс. работа</span> : null}
+                  {v.isBottleneck ? <span className="flag flag-bottleneck">Узкое место</span> : null}
                   <SignalChips signals={v.analysis?.signals ?? []} />
                 </span>
               ) : null}
@@ -65,7 +65,12 @@ export function MobileChain({ views, meta, scale, selected, onSelect }: { views:
               </span>
               <span className="mcard-tech">
                 <span className={tech && tech !== 'none' && tech !== 'manual' ? 'tech tech-auto' : 'tech'}>{tech ? techName(meta, tech) : 'Технология не назначена'}</span>
-                {hc ? <IconPersonCheck size={14} title="Контроль человека" /> : null}
+                {hc ? (
+                  <span className="hc-line">
+                    <IconPersonCheck size={14} />
+                    проверяет: {s.role}
+                  </span>
+                ) : null}
                 {v.hasError ? <span className="mcard-err">ошибка в допущениях</span> : null}
               </span>
             </button>

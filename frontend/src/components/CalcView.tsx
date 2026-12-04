@@ -2,8 +2,8 @@ import { useEffect, useState } from 'react';
 import { techName, type MetaView } from '../api/normalize';
 import type { CalculateResponse, Process } from '../api/types';
 import { factor, hours, integer, minutes, money, numToInput, parseNum } from '../lib/format';
-import { Field, Warnings } from './common';
-import { IconInfo, IconReset } from './Icons';
+import { Field } from './common';
+import { IconReset } from './Icons';
 import { Diff } from './StepBits';
 import type { StepView } from './stepModel';
 
@@ -48,6 +48,7 @@ export function CalcView(p: Props) {
   const overridden = p.volume !== null || p.rate !== null;
   const gOn = p.globalFactor !== null;
   const c = p.calc;
+  const ovf = c?.context.overridden_fields ?? [];
 
   return (
     <div className="stack-16">
@@ -59,19 +60,8 @@ export function CalcView(p: Props) {
             </h2>
           </div>
           <div className="card-pad stack-12">
-            {overridden ? (
-              <div className="notice notice-accent" role="status">
-                <IconInfo className="notice-icon" />
-                <div>
-                  <div className="notice-title">Сценарные условия: применяются и к As-Is, и к To-Be</div>
-                  <div className="small">
-                    Исходно: {integer(pr.monthly_volume)} экз./мес, {money(pr.hourly_cost_rub)} ₽/час. Минуты на экземпляр от условий не зависят.
-                  </div>
-                </div>
-              </div>
-            ) : null}
             <div className="form-grid form-grid-2">
-              <Field label="Объём, экземпляров в месяц" htmlFor="ctx-vol" error={volErr} hint={`Исходно ${integer(pr.monthly_volume)}`}>
+              <Field label={<>Объём, экземпляров в месяц{ovf.includes('monthly_volume') ? <span className="tag tag-cond">сценарий</span> : null}</>} htmlFor="ctx-vol" error={volErr} hint={`Исходно ${integer(pr.monthly_volume)}`}>
                 <div className="input-row">
                   <input
                     id="ctx-vol"
@@ -88,7 +78,7 @@ export function CalcView(p: Props) {
                   </button>
                 </div>
               </Field>
-              <Field label="Ставка, ₽ за час" htmlFor="ctx-rate" error={rateErr} hint={`Исходно ${money(pr.hourly_cost_rub)}`}>
+              <Field label={<>Ставка, ₽ за час{ovf.includes('hourly_cost_rub') ? <span className="tag tag-cond">сценарий</span> : null}</>} htmlFor="ctx-rate" error={rateErr} hint={`Исходно ${money(pr.hourly_cost_rub)}`}>
                 <div className="input-row">
                   <input
                     id="ctx-rate"
@@ -174,7 +164,6 @@ export function CalcView(p: Props) {
         </section>
       </div>
 
-      {c?.warnings?.length ? <Warnings items={c.warnings} title="Предупреждения расчёта" /> : null}
 
       <section className="card" aria-labelledby="st-h">
         <div className="card-head">
@@ -279,8 +268,8 @@ export function CalcView(p: Props) {
         </div>
         {c?.formulas?.length ? (
           <ol className="formulas">
-            {c.formulas.map((f, i) => (
-              <li key={`${f.id}-${i}`} className="formula">
+            {c.formulas.map((f) => (
+              <li key={`${f.state ?? 'all'}:${f.id}`} className="formula">
                 <div className="formula-id">
                   <code>{f.id}</code>
                   {f.title ? <span>{f.title}</span> : null}
