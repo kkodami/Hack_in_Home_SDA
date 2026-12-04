@@ -252,7 +252,7 @@ def _allowed_origins():
 
 
 app = FastAPI(title="AI Process Architect", version=__version__, debug=False,
-              description="Детерминированный анализ процессов As-Is и калькулятор To-Be. Анализ — раскрытые правила, без LLM.")
+              description="Детерминированный анализ процессов As-Is и калькулятор To-Be. Ядро — раскрытые правила, без LLM. Необязательный слой /ai готовит черновики и объяснения, но ничего не считает.")
 # add_middleware ставит новый слой снаружи: итог — заголовки → CORS → лимиты → приложение.
 app.add_middleware(RequestLimitsMiddleware)
 app.add_middleware(StrictCORSMiddleware, allow_origins=_allowed_origins(), allow_credentials=False,

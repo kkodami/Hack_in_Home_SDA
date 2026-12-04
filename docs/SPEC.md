@@ -2,35 +2,46 @@
 
 Хакатон Hack iN Home 2026, кейс Альфа-Банка. Условие: `docs/task.pdf`. Данные и правила организаторов: `data/` (README, CALCULATION_RULES, TO_BE_RULES, FIELD_GUIDE, TESTS_PUBLIC, обе JSON Schema, P001–P003, сценарий, эталонные метрики). **Правила из `data/*.md` обязательны и важнее этого файла при расхождении.**
 
+Версия движка: `2.0.0` (`architect/__init__.py`, отдаётся в `/health`, `/meta`, `/selfcheck`).
+
 ## 0. Принципы (за них дают или снимают баллы)
 
 1. Никаких зашитых ответов: всё считается из входного JSON. На защите дадут незнакомый процесс.
 2. Детерминизм: одинаковый вход → побайтно одинаковый ответ. Никакого random, времени, порядка словарей.
-3. Ядро — раскрытые правила, без LLM. В интерфейсе и README это сказано прямо.
+3. Ядро (валидация, анализ, расчёт, экономика, перестройка, самопроверка) — раскрытые правила, без языковой модели. Необязательный слой ИИ (§2.11) только готовит черновик процесса из текста и пересказывает уже посчитанные факты; он ничего не считает, а всё, что он вернул, проходит штатную валидацию и сверку чисел.
 4. «Не менять» — полноценный результат. Проблема выдаётся только при выполнении порога **и** условия существенности.
-5. `automation_policy` важнее любой рекомендации.
-6. Везде разделены: **факты** (из JSON), **предложения** (рекомендации), **допущения** (гипотезы эффекта). Эффект — гипотеза, деньги — «условная валовая экономия трудозатрат», не ROI.
+5. `automation_policy` важнее любой рекомендации — в анализе, в сценарии, в перестройке и в черновике из текста.
+6. Везде разделены: **факты** (из JSON), **предложения** (рекомендации), **допущения** (гипотезы эффекта). Эффект — гипотеза, деньги в базовом расчёте — «условная валовая экономия трудозатрат», не ROI. Чистый эффект считается только отдельной моделью по затратам, которые ввёл пользователь (§2.9).
 7. Исходный As-Is неизменяем. Сервер без состояния: каждый запрос несёт процесс и сценарий целиком. Нет БД, нет учёток, нет идентификаторов чужих объектов.
 8. Язык интерфейса и сообщений — русский.
 
 ## 1. Стек и раскладка
 
-Репозиторий командный. В нём уже есть рабочее ядро (`architect/core.py`, `architect/api.py`, `tests/test_core.py`) — его публичное поведение **сохраняется**: функции `validate_process`, `metrics`, `apply_scenario`, `compare`, `analyze`, класс `InputError`, маршруты `POST /api/evaluate` и `GET /api/examples/{name}` продолжают работать, старые тесты проходят.
+Публичное поведение первой версии ядра сохранено: функции `validate_process`, `metrics`, `apply_scenario`, `compare`, `analyze`, класс `InputError` в `core.py`, маршруты `POST /api/evaluate` и `GET /api/examples/{name}`.
 
 ```
-architect/   Python 3.10+ (разработка на 3.12), FastAPI, jsonschema (Draft 2020-12)
-  api.py          приложение, middleware, старые маршруты, подключение /api/v1, раздача static/
-  v1.py           маршруты /api/v1
-  validation.py   схема + логическая валидация процесса и сценария, список ошибок
-  calc.py         формулы KPI (Decimal)
-  analysis.py     сигналы, вердикт, рекомендации, предлагаемый сценарий
-  catalog.py      справочник технологий, пороги по умолчанию
-  importers.py    CSV → процесс
-  core.py         прежний фасад (совместимость), внутри использует новые модули где это не ломает тесты
-tests/         unittest/pytest, включая все публичные тесты P01–P16
+architect/   Python 3.10+ (разработка и прогон тестов на 3.12), FastAPI, jsonschema (Draft 2020-12), httpx
+  api.py                 приложение, слои безопасности, старые маршруты, подключение роутеров, раздача static/, чтение .env
+  v1.py                  маршруты /api/v1: health, meta, samples, validate, analyze, calculate, import; разбор тела
+  validation.py          схема + логическая валидация процесса, сценария и порогов; единый формат ошибок
+  calc.py                формулы KPI (Decimal)
+  analysis.py            факты, сигналы, рекомендации, предлагаемый сценарий, вердикт
+  catalog.py             справочник технологий, пороги, ключевые слова, множители и их основания, лимиты
+  importers.py           CSV → процесс
+  economics.py           дополнительная модель: затраты пользователя → чистая экономия, окупаемость, порог объёма
+  restructure.py         дополнительная модель: перестройка графа (remove/merge/add/move/update) и предложения
+  selfcheck.py           живой прогон публичных проверок P01–P16
+  llm.py                 необязательный слой генеративной модели: клиент, проверки ответа, резервный режим
+  text_parser.py         резервный разбор свободного текста без сети
+  routes_extra.py        POST /economics, GET /selfcheck
+  routes_restructure.py  POST /restructure, POST /restructure/suggest
+  routes_ai.py           GET /ai/status, POST /ai/text-to-process, POST /ai/explain
+  core.py                прежний фасад (совместимость)
+tests/         pytest (часть тестов — unittest.TestCase), включая все публичные тесты P01–P16
 frontend/      исходники: Vite, React 18, TypeScript strict, @xyflow/react, без UI-китов
 static/        СОБРАННЫЙ фронт (vite build, base=/static/), коммитится — запуск без Node
 data/          материалы организаторов (не менять)
+examples/      синтетические наборы: корректные V01–V10, некорректные I01–I19, сценарии, CSV
 ```
 
 Dev: бэкенд `127.0.0.1:8000`, Vite `5173` с прокси `/api` → 8000. Прод и защита: `uvicorn architect.api:app` раздаёт `static/index.html` на `/` и ассеты на `/static/`.
@@ -40,36 +51,52 @@ Dev: бэкенд `127.0.0.1:8000`, Vite `5173` с прокси `/api` → 8000.
 Все ответы JSON, UTF-8. Ошибки — единый формат:
 
 ```json
-{ "ok": false, "errors": [ { "code": "schema.minimum", "path": "steps[1].processing_min", "message": "Этап «Проверка…» (s2): processing_min = -1, значение не может быть отрицательным.", "hint": "Укажите число минут ≥ 0." } ] }
+{ "ok": false, "errors": [ { "code": "schema.minimum", "path": "steps[1].processing_min", "message": "Этап «Проверка комплекта документов» (s2): поле processing_min (активное время, мин) = -1 — время не может быть отрицательным.", "hint": "…" } ] }
 ```
 
-`path` — человекочитаемый путь (`steps[1].processing_min`), `code` — стабильный машинный код, `message` — по-русски, называет этап по имени и id, фактическое значение и что не так. Возвращать **все** найденные ошибки, отсортированные по пути, максимум 50. HTTP: 200 для успешных, 422 для ошибок валидации содержимого, 400 для нечитаемого JSON, 413 для слишком большого тела, 429 при превышении лимита, 500 без стектрейса.
+`path` — человекочитаемый путь (`steps[1].processing_min`, `$` — всё тело), `code` — стабильный машинный код, `message` — по-русски, называет этап по имени и id, фактическое значение и что не так. Возвращаются **все** найденные ошибки, отсортированные по пути, максимум 50.
 
-### 2.1 `GET /health` → `{ "ok": true, "version": "…" }`
+HTTP-коды:
+
+| Код | Когда |
+|---|---|
+| 200 | Успех |
+| 400 | Тело не читается как JSON: `request.empty_body`, `request.encoding` (не UTF-8 или непарный суррогат), `request.invalid_json`, `request.non_finite` (NaN, Infinity, 1e999), `limits.number_too_small` (1e-400 и подобные, которые при чтении стали бы нулём), `request.duplicate_key`, `request.too_deep` (> 32 уровней), `request.bad_content_length`; отказ CORS-preflight — `request.cors_rejected` |
+| 404 | Неизвестный адрес (`http.404`), неизвестный пример (`samples.not_found`, `samples.no_scenario`) |
+| 405 | Метод не поддерживается (`http.405`) |
+| 413 | Тело больше 256 КБ (`request.body_too_large`) |
+| 422 | Ошибка содержимого: схема, логика, политики, лишние/отсутствующие поля запроса (`request.unknown_field`, `request.missing_field`, `request.not_object`, `request.missing_process`) |
+| 429 | Превышен лимит частоты (`request.rate_limited`), заголовок `Retry-After` |
+| 500 | Внутренняя ошибка (`internal`), без стектрейса и подробностей |
+
+### 2.1 `GET /health` → `{ "ok": true, "version": "2.0.0" }`
 
 ### 2.2 `GET /meta`
-Справочник: технологии (id, название, описание, когда уместна, когда нет, типичные риски, `is_ai`), типы действий и политики с русскими названиями, пороги анализа по умолчанию с описанием и допустимым диапазоном, формулы (текстом), `engine: { "mode": "rules", "llm_used": false, "disclosure": "…" }`.
+Справочник: `engine` (`mode: "rules"`, `llm_used: false`, `disclosure`), `technologies` (id, название, описание, когда уместна, когда нет, типичные риски, `is_ai`), `action_types`, `policies`, `settings` (пороги: ключ, значение по умолчанию, `min`, `max`, единица, заголовок, описание), `default_settings`, `signals` (правило и важность каждого сигнала текстом), `rules` (роли автоматизации, ключевые слова описания, множители по умолчанию, множители ожидания), `formulas`, `calculation_notes`, `limits`, `csv_columns`.
 
-### 2.3 `GET /samples` → список `{id, name, steps_count}`; `GET /samples/{id}` → процесс. Только из белого списка файлов `data/processes/*.json`; `id` сверяется со списком, путь из запроса никогда не склеивается с файловой системой. `GET /samples/{id}/scenario` — для P001 отдаёт `scenario_P001_to_be.json`.
+### 2.3 Примеры
+`GET /samples` → `{ ok, samples: [ {id, name, description, steps_count, has_scenario} ] }`; `GET /samples/{id}` → процесс; `GET /samples/{id}/scenario` — для P001 отдаёт `scenario_P001_to_be.json`, для остальных 404 `samples.no_scenario`. Только из белого списка файлов `data/processes/*.json`, прошедших валидацию при старте; `id` сверяется со списком, путь из запроса никогда не склеивается с файловой системой.
 
 ### 2.4 `POST /process/validate`
 Тело: `{ "process": <любой JSON> }`. Ответ при успехе:
 
 ```json
 { "ok": true,
-  "process": { …нормализованный процесс… },
+  "process": { …процесс… },
   "graph": { "nodes": [ { "id": "s1", "index": 0 } ], "edges": [ { "source": "s1", "target": "s2" } ] },
-  "summary": { "steps_count": 6, "edges_count": 5, "roles": ["Оператор", …], "has_error_rates": true },
+  "summary": { "steps_count": 6, "edges_count": 5, "roles": ["Оператор", "Специалист", "Риск-менеджер", "Руководитель"],
+               "has_error_rates": true, "error_rates_complete": true },
   "warnings": [ { "code": "…", "path": "…", "message": "…" } ] }
 ```
 
 Валидация процесса, по порядку:
-1. JSON Schema `process.schema.json` (Draft 2020-12). Сообщения jsonschema перевести в понятные русские (required, type, minimum, maximum, enum, additionalProperties, minItems, maxItems, minLength, uniqueItems). `true/false` не являются числами. `NaN`, `Infinity` отвергаются на разборе.
+1. JSON Schema `process.schema.json` (Draft 2020-12). Сообщения jsonschema переведены в понятные русские (required, type, minimum, maximum, enum, additionalProperties, minItems, maxItems, minLength, uniqueItems). `true/false` не являются числами.
 2. Логика (только если схема пройдена): уникальность `step_id`; каждая ссылка `next_steps` существует; ссылка на самого себя; линейность — у каждого шага, кроме последнего, ровно один `next_steps`, и это id следующего по массиву шага; у последнего `[]`. Коды: `logic.duplicate_step_id`, `logic.unknown_next_step`, `logic.self_reference`, `logic.not_linear`, `logic.order_mismatch`, `logic.last_step_has_next`.
-3. Предупреждения (не блокируют): нулевая ставка; все времена нулевые (проценты не определены); шаг с `processing_min = 0`.
+3. Лимиты сверх схемы: строки id/имён — до 200 символов, описаний — до 2000 (`limits.string_too_long`); числа конечные (`limits.non_finite`), по модулю ≤ 1e9 (`limits.number_too_large`), ненулевые — не меньше 1e-9 (`limits.number_too_small`).
+4. Предупреждения (не блокируют): `warn.zero_hourly_cost`, `warn.all_times_zero`, `warn.no_active_time`, `warn.zero_processing`, `warn.missing_error_rate`, `warn.blank_text`.
 
 ### 2.5 `POST /analyze`
-Тело: `{ "process": …, "settings": { …необязательные пороги… } }`. Сначала полная валидация процесса. Ответ:
+Тело: `{ "process": …, "settings": { …необязательные пороги… } | null }`. Сначала полная валидация процесса и порогов (`settings.unknown_key`, `settings.type`, `settings.out_of_range`, `settings.inconsistent` — `error_rate_medium` больше `error_rate_high`). Ответ:
 
 ```json
 { "ok": true,
@@ -77,20 +104,24 @@ Dev: бэкенд `127.0.0.1:8000`, Vite `5173` с прокси `/api` → 8000.
   "settings": { …фактически применённые пороги… },
   "as_is": <Kpi>,
   "steps": [ <StepAnalysis> ],
-  "verdict": { "status": "no_changes_needed" | "improvements_suggested", "title": "…", "summary": "…", "reasons": ["…"] },
-  "suggested_scenario": <сценарий по to_be.schema.json> }
+  "verdict": { "status": "no_changes_needed" | "improvements_suggested", "title": "…", "summary": "…",
+               "reasons": ["…"], "observations": ["…"], "flagged_steps": ["s1"], "main_bottleneck_step_id": "s5" | null },
+  "suggested_scenario": <сценарий по to_be.schema.json>,
+  "suggested_effect": { "to_be": <Kpi>, "delta": <Delta>, "status": "hypothesis", "note": "…" },
+  "warnings": [ … ] }
 ```
 
 `StepAnalysis`:
 
 ```json
-{ "step_id": "s2", "index": 1,
-  "facts": { "processing_min": 18, "waiting_min": 40, "error_rate": 0.08,
-             "active_share_pct": 26.47, "waiting_share_pct": 16.33, "wait_to_work_ratio": 2.22,
-             "monthly_labor_hours": 300.0, "monthly_labor_cost_rub": 360000.0,
-             "already_automated": false },
+{ "step_id": "s2", "index": 1, "name": "…", "main_bottleneck": false,
+  "facts": { "processing_min": 18, "waiting_min": 40, "error_rate": 0.08, "error_rate_display": "8%",
+             "active_share_pct": 26.47, "waiting_share_pct": 16.33, "cycle_share_pct": 12.78, "wait_to_work_ratio": 2.22,
+             "monthly_labor_hours": 300, "monthly_labor_cost_rub": 360000,
+             "already_automated": false, "automated_reason": null | "role" | "tiny_processing",
+             "role": "…", "action_type": "…", "automation_policy": "…", "material": true },
   "signals": [ { "code": "high_error_rate", "severity": "high"|"medium"|"low", "title": "…",
-                 "evidence": "error_rate 8% ≥ порога 5%", "metric": "error_rate", "value": 0.08, "threshold": 0.05 } ],
+                 "evidence": "доля ошибок 8% ≥ порога 5%", "metric": "error_rate", "value": 0.08, "threshold": 0.05 } ],
   "recommendation": {
      "kind": "automate" | "assist" | "organizational" | "keep",
      "technology": "ocr_llm_human_review",
@@ -99,30 +130,35 @@ Dev: бэкенд `127.0.0.1:8000`, Vite `5173` с прокси `/api` → 8000.
      "limitations": ["…"], "risks": [ { "title": "…", "level": "low|medium|high", "mitigation": "…" } ],
      "human_control": "…" | null, "policy_note": "…",
      "effect_hypothesis": { "processing_factor": 0.5 | null, "processing_assumption": "…" | null,
-                            "waiting_factor": 0.85 | null, "waiting_assumption": "…" | null,
-                            "status": "hypothesis" } } }
+                            "waiting_factor": 0.9 | null, "waiting_assumption": "…" | null,
+                            "processing_floor_min": 2 | null, "status": "hypothesis",
+                            "processing_min_after": 9, "waiting_min_after": 40,
+                            "monthly_labor_hours_saved": 150, "gross_labor_saving_rub_per_month": 180000 } } }
 ```
 
-`suggested_scenario` — валидный по `to_be.schema.json` объект (`scenario_id` = `"SUGGESTED-" + process_id`), содержит overrides для **всех** шагов (у неизменяемых `technology: "none"` или `"manual"` и `rationale`, без временных полей). Использует **множители**, не прямые значения.
+`suggested_scenario` — валидный по `to_be.schema.json` объект (`scenario_id` = `"SUGGESTED-" + process_id`), содержит overrides для **всех** шагов (у неизменяемых `technology: "none"` или `"manual"` и `rationale`, без временных полей). Использует **множители**, не прямые значения. `suggested_effect` — расчёт этого сценария штатными формулами, помечен как гипотеза.
 
 ### 2.6 `POST /scenario/validate` и `POST /calculate`
-Тело: `{ "process": …, "scenario": … | null }`. `scenario = null` → To-Be равен As-Is. Валидация сценария:
-1. Схема `to_be.schema.json` (сама ловит «и значение, и множитель»; сообщение должно прямо говорить: «для одного показателя укажите либо прямое значение, либо множитель»). Код `scenario.both_value_and_factor`. Отсутствие обязательного assumption — `scenario.missing_assumption`.
+Тело: `{ "process": …, "scenario": … | null }` (в `/scenario/validate` поле `scenario` обязательно, может быть `null`; в `/calculate` необязательно). `scenario = null` → To-Be равен As-Is. Валидация сценария:
+1. Схема `to_be.schema.json`. «И значение, и множитель» — код `scenario.both_value_and_factor`, сообщение прямо говорит: «для одного показателя укажите либо прямое значение, либо множитель». Отсутствие обязательного assumption — `scenario.missing_assumption`; пустой `rationale` — `scenario.blank_rationale`.
 2. `process_id` совпадает (`scenario.process_mismatch`); каждый `step_id` существует (`scenario.unknown_step`); нет дублей (`scenario.duplicate_step`).
 3. Политики: `manual_only` → технология только `manual`/`none` (`policy.manual_only_technology`); итоговое активное время не меньше исходного (`policy.manual_only_processing_reduced`); ожидание менять можно при наличии `waiting_assumption`. `human_review` + технология не из {`manual`,`none`} → обязателен `human_control` (`policy.human_control_required`).
-4. Предупреждения: время стало больше исходного; множитель > 1; ожидание уменьшено у шага без изменения технологии (допустимо, это организационная гипотеза).
+4. Предупреждения: `warn.time_increased`, `warn.factor_above_one`, `warn.waiting_reduced_without_technology` (допустимо, это организационная гипотеза), `warn.technology_without_effect`.
+
+`/scenario/validate` отвечает `{ ok, scenario, warnings, summary: { overrides_count, changed_steps, steps_without_override } }`.
 
 `/calculate` ответ:
 
 ```json
 { "ok": true,
   "context": { "monthly_volume": 1000, "hourly_cost_rub": 1200,
-               "original": { "monthly_volume": 1000, "hourly_cost_rub": 1200 }, "overridden": false },
+               "original": { "monthly_volume": 1000, "hourly_cost_rub": 1200 }, "overridden": false, "overridden_fields": [] },
   "as_is": <Kpi>, "to_be": <Kpi>,
   "delta": { "active_saved_per_case_min", "waiting_saved_per_case_min", "cycle_saved_per_case_min",
              "monthly_labor_hours_saved", "gross_labor_saving_rub_per_month",
-             "active_reduction_percent": число | null, "cycle_reduction_percent": число | null },
-  "steps": [ { "step_id", "technology": "…" | null,
+             "active_reduction_percent": число | null, "cycle_reduction_percent": число | null,
+             "waiting_reduction_percent": число | null },
+  "steps": [ { "step_id", "name", "technology": "…" | null,
                "as_is": { "processing_min", "waiting_min" },
                "to_be": { "processing_min", "waiting_min" },
                "processing_source": "unchanged" | "value" | "factor", "waiting_source": …,
@@ -130,13 +166,78 @@ Dev: бэкенд `127.0.0.1:8000`, Vite `5173` с прокси `/api` → 8000.
                "changed": bool, "rationale", "processing_assumption", "waiting_assumption", "human_control" } ],
   "graph_unchanged": true,
   "warnings": [ … ],
-  "formulas": [ { "id": "active_minutes", "expression": "…", "substitution": "8 + 18 + …", "result": 68 } ] }
+  "formulas": [ { "id": "active_minutes", "state": "as_is", "expression": "Σ processing_min", "substitution": "8 + 18 + 12 + 15 + 10 + 5", "result": 68 } ] }
 ```
 
 `Kpi` = `{ active_minutes, waiting_minutes, cycle_minutes, monthly_labor_hours, monthly_labor_cost_rub }`. Имена полей совпадают с `data/tests/expected_public_metrics.json`.
 
 ### 2.7 `POST /import/csv`
-Тело: `{ "csv": "текст", "process": { "process_id", "name", "monthly_volume", "hourly_cost_rub" } }`. Колонки: `step_id,name,role,action_type,processing_min,waiting_min,error_rate,automation_policy,description`. Разделитель `,` или `;` (автоопределение), запятая как десятичный разделитель допустима. `next_steps` строятся по порядку строк. Результат проходит обычную валидацию. Ячейки, начинающиеся с `= + - @`, считаются текстом как есть — формулы не исполняются.
+Тело: `{ "csv": "текст", "process": { "process_id", "name", "monthly_volume", "hourly_cost_rub" } }`. Колонки: `step_id,name,role,action_type,processing_min,waiting_min,error_rate,automation_policy,description`. Разделитель `,` или `;` (автоопределение), запятая как десятичный разделитель допустима. `next_steps` строятся по порядку строк. Результат проходит обычную валидацию и возвращается как в §2.4 плюс поле `import`. Ячейки, начинающиеся с `= + - @`, считаются текстом как есть — формулы не исполняются. Пустой CSV или строка из одних разделителей — 422 `csv.empty`; прочие коды: `csv.type`, `csv.meta_type`, `csv.meta_unknown_field`, `csv.malformed`, `csv.unknown_column`, `csv.missing_column`, `csv.duplicate_column`, `csv.too_many_rows`.
+
+### 2.8 `GET /selfcheck`
+Живой прогон публичных проверок P01–P16 из `data/TESTS_PUBLIC.md` на реальных функциях движка: каждая проверка заново читает файлы `data/`, вызывает валидацию, расчёт и анализ и сверяет фактические значения с ожидаемыми (KPI — с `expected_public_metrics.json`, допуск 0.01). Сбой одной проверки не роняет остальные. Без тела, всегда 200.
+
+```json
+{ "ok": true, "passed": 16, "total": 16, "engine_version": "2.0.0",
+  "checks": [ { "id": "P02", "title": "As-Is для P001", "what": "…", "expected": "68 / 245 / 313 мин; 1 133,33 ч/мес; 1 360 000 ₽/мес",
+                "actual": "68 / 245 / 313 мин; 1 133,33 ч/мес; 1 360 000 ₽/мес", "passed": true,
+                "kind": "technical" | "expert" } ] }
+```
+
+`kind` повторяет деление организаторов: технические P01–P08, P11–P13, P16; экспертные P09, P10, P14, P15. Ответ детерминирован.
+
+### 2.9 `POST /economics`
+Дополнительная модель для руководителя, отдельная от обязательного расчёта (§2.6 не меняется).
+
+Тело:
+
+```json
+{ "process": …, "scenario": … | null,
+  "costs": { "one_time_rub": 3000000, "monthly_rub": 150000,
+             "per_step": [ { "step_id": "s2", "one_time_rub": 500000, "monthly_rub": 20000 } ] } | null,
+  "horizon_months": 12,
+  "realization_levels": [0.25, 0.5, 0.75, 1] }
+```
+
+- `costs` вводит пользователь. Если затраты не заданы, чистый эффект, окупаемость, ROI и пороги объёма равны `null` с пояснением «Затраты не заданы: чистый эффект не рассчитывается, чтобы не подставлять выдуманные значения». Общие затраты и затраты по этапам суммируются.
+- `horizon_months` — целое 1…60, по умолчанию 12. `realization_levels` — от 1 до 21 различных долей 0…1, по умолчанию `[0.25, 0.5, 0.75, 1]`.
+
+Ответ: `model` (`status: "hypothesis"`, `separate_from_base: true`), `horizon_months`, `context`, `gross` (валовая экономия, часы, минуты и рубли на экземпляр, стоимость As-Is и To-Be), `costs` (`provided`, итоги, разбивка), `net` (`net_monthly_saving_rub`, `payback_months`, `payback_note`, `cumulative` по месяцам 0…H, `net_over_horizon_rub`, `total_costs_over_horizon_rub`, `roi_over_horizon_pct`, `roi_note`), `break_even` (`saving_per_case_rub`, `monthly_volume_break_even`, `volume_for_payback_within_horizon` и пояснения), `sensitivity` (по каждому уровню: To-Be KPI, валовая и чистая экономия, окупаемость, итог за горизонт), `step_contribution` (вклад этапов в экономию, по убыванию), `assumptions`, `formulas` (с подстановкой), `warnings`. Формулы — `docs/METHODOLOGY.md`, раздел 9.
+
+Ошибки 422: всё из §2.6 для процесса и сценария, плюс `economics.type`, `economics.negative`, `economics.too_large` (> 1e9 ₽), `economics.unknown_field`, `economics.too_many_items` (> 30 записей `per_step`), `economics.missing_step_id`, `economics.unknown_step`, `economics.duplicate_step`, `economics.empty_step_costs`, `economics.horizon_type`, `economics.horizon_range`, `economics.levels_count`, `economics.level_range`, `economics.duplicate_level`.
+
+Пример (P001, опубликованный сценарий, разовые 3 000 000 ₽, ежемесячные 150 000 ₽, 12 мес): валовая экономия 520 000 ₽/мес, чистая 370 000 ₽/мес, окупаемость 8,11 мес, итог за 12 мес 1 440 000 ₽, ROI за горизонт 30 %, порог объёма 289 экз./мес, окупаемость за 12 мес при объёме от 770 экз./мес; при реализации гипотезы на 25 % чистая экономия −20 000 ₽/мес.
+
+### 2.10 `POST /restructure` и `POST /restructure/suggest`
+Дополнительная модель «Перестройка графа». Основной To-Be (§2.6) граф не меняет и от этих маршрутов не зависит; исходный As-Is не меняется.
+
+`POST /restructure`, тело: `{ "process": …, "operations": [ … ], "comparison_context": { "monthly_volume", "hourly_cost_rub" } | null }`. Операции применяются по порядку к копии процесса, не более 50, у каждой обязательное непустое `justification` (до 2000 символов):
+
+| `op` | Поля | Правила |
+|---|---|---|
+| `remove` | `step_id` | Этап `manual_only` удалить нельзя (`restructure.manual_only_remove`); последний этап удалить нельзя (`restructure.empty_result`); удаление `human_review` — предупреждение; работа удалённого этапа — допущение пользователя |
+| `merge` | `step_ids` (≥ 2, подряд), `new_step` {`step_id`, `name`, `role`, `action_type`, необяз. `automation_policy`, `processing_min`, `waiting_min`, `description`, `error_rate`}, необяз. `time_assumption` | Только соседние этапы (`restructure.merge_not_adjacent`); `manual_only` объединяется только с `manual_only` (`restructure.manual_only_merge`); политика результата — самая строгая из объединяемых, мягче нельзя (`restructure.policy_weakened`); времена по умолчанию — суммы исходных; уменьшение времени — только с `time_assumption` (`restructure.missing_assumption`); у `manual_only` активное время не уменьшается (`restructure.manual_only_processing_reduced`) |
+| `add` | `after_step_id` (id или `null` — в начало), `step` (этап по схеме, без `next_steps`) | Не более 30 этапов (`restructure.too_many_steps`); времена добавленного этапа — допущение пользователя |
+| `move` | `step_id`, `after_step_id` | Перенос этапа с политикой не `allow` — предупреждение «проверьте, что контроль стоит до контролируемых действий» |
+| `update` | `step_id`, `fields` | Меняются только `name`, `role`, `action_type`, `description`; политика, времена, `error_rate`, `step_id`, `next_steps` — нельзя (`restructure.update_forbidden_field`) |
+
+Общие правила: id удалённого или объединённого этапа нельзя использовать повторно (`restructure.reused_step_id`); связи пересобираются по порядку; итоговый процесс проходит полную валидацию (`restructure.result_invalid`). Прочие коды: `restructure.operations_type`, `restructure.no_operations`, `restructure.too_many_operations`, `restructure.unknown_op`, `restructure.unknown_field`, `restructure.missing_field`, `restructure.missing_justification`, `restructure.unknown_step`, `restructure.duplicate_step_id`, `restructure.move_after_self`, `restructure.context_*`.
+
+Ответ 200: `{ ok, label, original: <Kpi>, restructured: <Kpi>, delta: <Delta>, context, process, graph, diff: { steps: [ {step_id, status: kept|moved|updated|added|merged_result|merged_into|removed, …} ], removed_count, added_count, merged_count }, applied, warnings, assumptions }`. KPI считаются штатными формулами.
+
+`POST /restructure/suggest`, тело `{ "process": … }` → `{ ok, label, suggestions: [ { id, kind: "merge", rules, step_ids, title, evidence, rationale, caveats, effect, operation, conflicts_with } ], explanation, note }`. Предложения не применяются; поле `operation` можно отправить в `/restructure`. Правила — `docs/METHODOLOGY.md`, раздел 10. Удаление этапов не предлагается никогда. Пример: для P001 и P003 предложений нет, для P002 одно — объединить s1 и s2.
+
+### 2.11 Необязательный слой ИИ: `GET /ai/status`, `POST /ai/text-to-process`, `POST /ai/explain`
+Модель подключается переменными окружения `LLM_BASE_URL` (OpenAI-совместимый Chat Completions; только `https://…` или `http://localhost`/`127.0.0.1`/`[::1]`), `LLM_API_KEY`, `LLM_MODEL`, `LLM_TIMEOUT_S` (по умолчанию 20 с, не больше 120). Шаблон — `.env.example`. Без ключа слой работает в резервном режиме по правилам и не делает сетевых вызовов. Каждый ответ содержит `mode` (`"llm"` или `"fallback_rules"`), `model`, `fallback_reason` и `disclosure`.
+
+- `GET /ai/status` → `{ available, mode, model, fallback_reason, disclosure }`.
+- `POST /ai/text-to-process`, тело `{ "text": "до 8000 символов", "defaults": { "process_id", "name", "monthly_volume", "hourly_cost_rub" } | null }` → `{ ok, mode, model, fallback_reason, draft, validation: { ok, errors, warnings }, unresolved: [ { path, question, assumed } ], notes, status: "draft_requires_human_review", disclosure }`. Черновик проходит штатную валидацию процесса; числа, которых нет в тексте, отбрасываются; политика не может быть мягче значения по умолчанию для типа этапа; всё, чего не хватило, перечислено в `unresolved`.
+- `POST /ai/explain`, тело `{ "process": …, "analysis": <ответ /analyze> | null, "question": "до 500 символов" | null, "step_id": … | null }` → `{ ok, mode, model, fallback_reason, answer, grounded_facts: [ {id, label, value} ], analysis_source: "computed" | "provided_verified" | "recomputed_mismatch", disclosure }`. Анализ всегда пересчитывает движок; ответ модели с числом, которого нет среди `grounded_facts`, отбрасывается и заменяется резервным.
+
+Ошибки 422: `ai.type`, `ai.empty_text`, `ai.text_too_long`, `ai.defaults_type`, `ai.defaults_unknown`, `ai.defaults_value`, `ai.analysis_type`, `ai.unknown_step`, а также ошибки валидации процесса. Сбой модели (таймаут, сеть, 5xx/429, неверный формат) — не ошибка запроса: ответ 200 в резервном режиме с причиной в `fallback_reason`.
+
+### 2.12 Прежние маршруты
+`POST /api/evaluate` (процесс и необязательный сценарий → анализ и сравнение через `core.py`) и `GET /api/examples/{name}` (`P001`, `P002`, `P003`, `scenario`). Ошибки — 422 `{ "error": "…" }`.
 
 ## 3. Формулы (строго `data/CALCULATION_RULES.md`)
 
@@ -144,68 +245,120 @@ Dev: бэкенд `127.0.0.1:8000`, Vite `5173` с прокси `/api` → 8000.
 
 ## 4. Движок анализа (правила)
 
-### 4.1 Пороги по умолчанию (все раскрыты в `/meta`, передаются в `settings`, редактируются в UI)
+Значения ниже взяты из `architect/catalog.py` и `architect/analysis.py`; те же данные отдаёт `/meta`.
 
-| Ключ | Значение | Смысл |
-|---|---|---|
-| `min_processing_min` | 3 | активное время ниже — автоматизация несущественна |
-| `min_monthly_hours` | 10 | месячные трудозатраты этапа ниже — эффект несущественен |
-| `high_active_share_pct` | 25 | доля в активном времени процесса |
-| `min_waiting_min` | 30 | ожидание ниже — не узкое место |
-| `high_waiting_share_pct` | 30 | доля в суммарном ожидании |
-| `high_wait_to_work_ratio` | 3 | ожидание во столько раз больше работы |
-| `error_rate_medium` | 0.03 | заметная доля ошибок |
-| `error_rate_high` | 0.05 | высокая доля ошибок |
+### 4.1 Пороги по умолчанию (раскрыты в `/meta`, передаются в `settings`, редактируются в UI)
 
-### 4.2 Признак «уже автоматизировано»
-`role` (без регистра, обрезав пробелы) ∈ {сервис, система, робот, api, автомат, bot, service, system} **или** `processing_min < 1`. Такой этап получает `none`, если нет сигнала по ошибкам.
+| Ключ | По умолчанию | Диапазон | Смысл |
+|---|---|---|---|
+| `min_processing_min` | 3 мин | 0–1440 | Активное время ниже — автоматизация несущественна (если объём не делает этап крупным) |
+| `min_monthly_hours` | 10 ч/мес | 0–1 000 000 | Месячные трудозатраты этапа ниже — эффект несущественен |
+| `high_monthly_hours` | 160 ч/мес | 0–100 000 000 | Этап существенен даже с коротким временем на экземпляр (порядок одной полной ставки) |
+| `high_active_share_pct` | 25 % | 0–100 | Доля этапа в активном времени процесса (не применяется к процессу из одного этапа) |
+| `min_waiting_min` | 30 мин | 0–1 000 000 | Ожидание ниже — не узкое место |
+| `high_waiting_share_pct` | 30 % | 0–100 | Доля в суммарном ожидании, при которой этап — узкое место независимо от отношения |
+| `min_waiting_share_pct` | 20 % | 0–100 | Минимальный вклад в ожидание, при котором засчитывается высокое отношение ожидание/работа |
+| `high_wait_to_work_ratio` | 3 | 0–100 000 | Во сколько раз ожидание больше работы |
+| `error_rate_medium` | 0.03 | 0–1 | Заметная доля ошибок (средняя важность) |
+| `error_rate_high` | 0.05 | 0–1 | Высокая доля ошибок (высокая важность); `error_rate_medium` ≤ `error_rate_high` |
+| `min_volume_for_ml` | 500 экз./мес | 0–100 000 000 | Классическое ML для экспертного решения — только при таком объёме (≈ 6 000 случаев в год) |
+| `min_human_check_min` | 2 мин | 0–1440 | Нижняя граница активного времени после технологии с проверкой человеком |
+
+### 4.2 Факты, «уже автоматизировано», существенность
+Факты этапа: времена, `error_rate` (или «нет данных»), доля в активном времени, доля в ожидании, доля в цикле, отношение ожидание/работа, месячные часы `N × p / 60` и стоимость.
+
+«Уже автоматизировано» (`automated_reason`):
+- `role` — роль (без регистра, обрезав пробелы) равна одному из {сервис, система, робот, api, автомат, bot, service, system} или начинается с него через пробел или дефис;
+- `tiny_processing` — `processing_min < 1` **и** месячные часы этапа < `high_monthly_hours`.
+
+Существенность работы (`material`): этап роли-сервиса — никогда (машинное время — не работа сотрудников); иначе нужно `часы ≥ min_monthly_hours` и (`processing_min ≥ min_processing_min` **или** `часы ≥ high_monthly_hours`).
 
 ### 4.3 Сигналы
-- `routine_manual_work` — тип ∈ {data_entry, rule_check, data_lookup, notification, reporting, document_analysis}, не автоматизирован, `processing_min ≥ min_processing_min` и месячные часы ≥ `min_monthly_hours`.
-- `high_active_share` — доля ≥ порога и выполнена существенность (те же два условия).
-- `waiting_bottleneck` — `waiting_min ≥ min_waiting_min` **и** (доля ожидания ≥ порога **или** отношение ≥ порога).
-- `high_error_rate` — `error_rate ≥ error_rate_medium` (medium) / `≥ error_rate_high` (high) и `processing_min ≥ min_processing_min`. Отсутствие `error_rate` — не сигнал; в фактах пишется «нет данных».
+- `routine_manual_work` — тип ∈ {data_entry, rule_check, data_lookup, notification, reporting, document_analysis}, этап не автоматизирован и существенен. Важность: low при часах < 3 × `min_monthly_hours`, medium при < 10 ×, иначе high.
+- `high_active_share` — в процессе больше одного этапа, доля ≥ `high_active_share_pct`, этап существенен. High при доле ≥ 2 × порога.
+- `waiting_bottleneck` — `waiting_min ≥ min_waiting_min`, `waiting_min > 0` и (доля в ожидании ≥ `high_waiting_share_pct` **или** (отношение ≥ `high_wait_to_work_ratio` (или работы нет) **и** доля ≥ `min_waiting_share_pct`)). High при доле ≥ 2 × `high_waiting_share_pct`, отношении ≥ 3 × порога или нулевой работе.
+- `high_error_rate` — `error_rate ≥ error_rate_medium` и (`processing_min ≥ min_processing_min`, или этап существенен, или его выполняет сервис — ошибки автоматики важны при любом времени). High при `error_rate ≥ error_rate_high`. Отсутствие `error_rate` — не сигнал; в фактах «нет данных».
 
-Сигнал всегда несёт измеренное значение и порог. Ключевые слова в `description` — слабые уточняющие признаки, только для выбора между близкими технологиями, и упоминаются в аргументах («в описании указано: …»).
+Сигнал всегда несёт измеренное значение и порог. **Главное узкое место** — этап с сигналом `waiting_bottleneck` и наибольшим ожиданием (при равенстве — более ранний).
+
+Ключевые слова описания — слабый признак, поиск с начала слова без учёта регистра:
+
+| Группа | Основы |
+|---|---|
+| `scan` | скан, фото, бумажн, неструктур, pdf, рукопис, изображен |
+| `no_api` | нет api, без api, api отсутств, унаследован, legacy, через интерфейс, нет интеграц |
+| `free_text` | текст, свободн, комментар, объяснен, пояснен |
+| `structured` | структурир, стандартн, шаблон, фиксированн, правил, формул, детерминир, регулярн, типов |
+
+Исключения: основы, начинающиеся с «формулир» и «правильн», не считаются совпадением. Найденные слова цитируются в аргументах.
 
 ### 4.4 Выбор технологии (детерминированная таблица, политика в приоритете)
 
-`manual_only`: технология `manual`; при `waiting_bottleneck` — рекомендация `organizational` (SLA, напоминания, делегирование, приоритизация очереди) с `waiting_factor` по умолчанию 0.9 и явной пометкой, что это не автоматизация этапа; `processing_factor` всегда `null`. Без сигналов — `kind: keep`.
+Технология выбирается, только если политика не `manual_only`, этап не автоматизирован, существенен и есть сигнал по работе (`routine_manual_work`, `high_active_share`) или по ошибкам.
 
-Нет сигналов или этап уже автоматизирован → `none`, `kind: keep`, с объяснением по цифрам.
+| Тип действия | Технология (множитель активного времени — гипотеза) |
+|---|---|
+| `data_entry` | `scan` → `ocr_llm_human_review` (0.5); иначе `no_api` → `rpa` (0.5); иначе `rules_api` (0.4) |
+| `rule_check` | `rules_api` (0.35) |
+| `data_lookup` | `no_api` → `rpa` (0.5); иначе `rules_api` (0.3) |
+| `document_analysis` | `ocr_llm_human_review` (0.5) |
+| `notification` | `template_automation` (0.3) |
+| `reporting` | `free_text` → `llm_assistant` (0.6); иначе `structured` → `template_automation` (0.4); иначе политика `human_review` → `llm_assistant` (0.6); иначе `template_automation` (0.4) |
+| `expert_judgment` | объём ≥ `min_volume_for_ml` → `classic_ml` (0.7) как поддержка решения; иначе технологии нет, `classic_ml` в отклонённых с причиной «истории решений мало» |
+| `approval` | технологии нет; автоутверждение не предлагается |
+| `other` | технологии нет: «тип не говорит, из чего состоит работа» |
 
-Иначе по `action_type` (в скобках множитель активного времени по умолчанию — **гипотеза**):
-- `data_entry` → `rules_api` (0.4): структурированные данные, интеграция и валидация формы. Если в описании скан/фото/бумажн/неструктур/pdf → `ocr_llm_human_review` (0.5). Если в описании «нет api»/унаследован/legacy/интерфейс → `rpa` (0.5).
-- `rule_check` → `rules_api` (0.35): фиксированные правила детерминированы, LLM отклонён из-за невоспроизводимости и стоимости.
-- `data_lookup` → `rules_api` (0.3); `rpa` при признаках отсутствия API.
-- `document_analysis` → `ocr_llm_human_review` (0.5), всегда с `human_control`.
-- `notification` → `template_automation` (0.3).
-- `reporting` → при `human_review` или признаках свободного текста (текст/комментар/объяснен/пояснен) `llm_assistant` (0.6) с проверкой цифр человеком; иначе `template_automation` (0.4).
-- `expert_judgment` → `allow`/`human_review`: `classic_ml` (0.7) как поддержка решения (скоринг, приоритизация), решение остаётся за человеком, `human_control` обязателен в обоих случаях.
-- `approval` → `manual`; при `waiting_bottleneck` организационная рекомендация по ожиданию. Автоутверждение не предлагается.
-- `other` → `manual`, `kind: keep`, «недостаточно признаков для обоснованного выбора».
+Основание каждого множителя («какая часть времени остаётся у человека») — `FACTOR_BASIS` в `catalog.py`, цитируется в `processing_assumption` вместе с оговоркой «стартовая гипотеза для пилота, уточняется замером до и после».
 
-`human_review`: `kind: assist`, `human_control` — конкретная роль этапа и механизм («{role} подтверждает результат до передачи дальше; при низкой уверенности — полная ручная обработка»).
+Вид рекомендации и контроль человека:
+- `kind: assist`, если политика `human_review` или технология ∈ {`ocr_llm_human_review`, `llm_assistant`, `classic_ml`}; тогда обязателен `human_control` — конкретная роль этапа и механизм (для OCR — сверка полей с документом до передачи на следующий этап; для LLM — проверка цифр и утверждение каждого черновика; для ML — решение и обоснование фиксирует специалист). Иначе `kind: automate`.
+- Нижняя граница проверки человеком: для `assist`, если `p × множитель < min_human_check_min`, множитель поднимается до `⌈min_human_check_min / p⌉` (с точностью 0.01); если он получается ≥ 1, технология снимается («экономии не остаётся») и попадает в отклонённые альтернативы.
+- Малый эффект: если гипотеза экономит < 3 × `min_monthly_hours` ч/мес, в ограничения добавляется оговорка «внедрять штатными средствами или вместе с соседними изменениями».
 
-Ожидание: `waiting_factor` предлагается **только** при сигнале `waiting_bottleneck`, отдельным допущением с организационным обоснованием (0.85 для автоматизируемых этапов — устранение очереди на взятие в работу; 0.9 для ручных). Иначе `null`.
+Без технологии:
+- `manual_only` → `technology: manual`, активное время не меняется; `kind: organizational` при сигнале по ожиданию или ошибкам, иначе `keep`. Подсказки модели при выполнении этапа тоже считаются автоматизацией и отклоняются.
+- Этап уже автоматизирован и нет сигналов по ожиданию и ошибкам → `none`, `keep`.
+- Остальные → `manual` (или `none` для сервиса); `organizational` при сигнале по ожиданию или ошибкам, иначе `keep`. Для ошибок у сервиса — «дефект существующей автоматизации», новая технология не предлагается; для ошибок у ручного этапа — разбор причин, чек-лист, выборочный контроль.
 
-Каждая рекомендация называет отклонённые альтернативы (минимум одну, когда выбрана не-LLM технология — почему не LLM; когда выбрана LLM — почему не правила).
+Ожидание: `waiting_factor` предлагается **только** при сигнале `waiting_bottleneck`, отдельным допущением с организационным обоснованием: **0.85**, если этап переводится на автоматическое выполнение (`kind: automate`); **0.9** во всех остальных случаях (организационные меры, технология с проверкой человеком, этап сервиса). Иначе `null`.
+
+Каждая рекомендация называет отклонённые альтернативы (минимум одну; при не-LLM технологии — почему не LLM, при LLM — почему не правила).
 
 ### 4.5 Вердикт
-`no_changes_needed`, если ни у одного шага нет сигналов: объяснение с цифрами (суммарное активное время, максимум ошибок, доля уже автоматизированных шагов). Иначе `improvements_suggested` с кратким перечнем.
+`no_changes_needed`, если ни у одного шага нет сигналов: объяснение с цифрами (активное время и ожидание процесса, самый трудоёмкий ручной этап и почему он ниже порогов, доля машинного времени сервисов, наибольшее ожидание, максимум ошибок, число уже автоматизированных этапов). Иначе `improvements_suggested` с перечнем этапов, видов мер, главным узким местом и итогом предлагаемого сценария как гипотезы. `observations` — наблюдения уровня процесса: ожидание ≥ 50 % цикла (распределённое или сосредоточенное), все этапы `manual_only`.
 
 ## 5. Безопасность (обязательно)
 
-- Лимит тела 256 КБ (проверка до разбора, включая chunked), 413.
-- Ограничение частоты: 120 запросов/мин на IP, in-memory, 429 с `Retry-After`.
-- CORS: только из переменной окружения `ALLOWED_ORIGINS` (по умолчанию `http://localhost:5173`), без `*`, без credentials.
-- Заголовки: `Content-Security-Policy` (default-src 'self'; без unsafe-eval; style-src 'self' 'unsafe-inline' допустим), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Permissions-Policy`.
-- Docs/OpenAPI включены (это учебный API), debug выключен, стектрейсы наружу не уходят.
-- Никаких eval/exec/pickle/shell, никаких путей из запроса, никаких исходящих запросов.
-- Строки: максимум 200 символов для id/имён, 2000 для описаний и обоснований (сверх схемы — как `limits.*` ошибка). Числа: конечные, ≤ 1e9.
+- Слои запроса (снаружи внутрь): **заголовки безопасности → CORS → лимиты → приложение**. Поэтому заголовки есть на каждом ответе, включая CORS-preflight, 413, 429 и 500; необработанная ошибка превращается во внешнем слое в 500 единого формата без подробностей.
+- Лимит тела 256 КБ, проверка до разбора: по `Content-Length` и по фактическому объёму (chunked) — 413. Некорректный `Content-Length` — 400.
+- Ограничение частоты для `/api/*`: 120 запросов/мин на IP соединения (переменная `RATE_LIMIT_PER_MINUTE`), скользящее окно в памяти, не более 10 000 адресов (вытеснение старых), 429 с `Retry-After`. Заголовки вроде `X-Forwarded-For` лимит не сбрасывают.
+- CORS: только из переменной окружения `ALLOWED_ORIGINS` (по умолчанию `http://localhost:5173`), `*` игнорируется, без credentials, методы GET и POST, заголовок `Content-Type`. Отказ preflight — 400 в едином формате.
+- Заголовки: `Content-Security-Policy` (приложение: `default-src 'self'`, `script-src 'self'`, без `unsafe-eval`, `frame-ancestors 'none'`; для `/docs` и `/redoc` — ослабленная политика с CDN Swagger/ReDoc), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Permissions-Policy`, `Cross-Origin-Opener-Policy` и `Cross-Origin-Resource-Policy: same-origin`, `Cache-Control: no-store` на `/api/*`.
+- Разбор JSON: дубли ключей, NaN/Infinity и числа вне диапазона float, числа, которые при чтении превратились бы в 0 (1e-400), непарные суррогаты Unicode (`\ud800` без пары), вложенность > 32 — 400 с понятным сообщением. Прежний маршрут `/api/evaluate` отклоняет суррогаты и глубокую вложенность так же.
+- Docs/OpenAPI включены (учебный API), debug выключен, стектрейсы и версии библиотек наружу не уходят.
+- Никаких eval/exec/pickle/shell, никаких путей из запроса (примеры и `/selfcheck` читают только фиксированные файлы `data/`).
+- Исходящие запросы — только из слоя ИИ, только если задан `LLM_API_KEY`, только на `LLM_BASE_URL` (https или localhost, без логина и параметров в адресе), без следования редиректам, с таймаутом и лимитом размера ответа. Ключ читается из окружения или локального `.env` (файл в `.gitignore`), не логируется и не попадает в ответы. Текст пользователя передаётся модели в явных маркерах как данные, а не инструкции.
+- Строки: максимум 200 символов для id/имён, 2000 для описаний и обоснований (сверх схемы — как `limits.*` ошибка). Числа: конечные, по модулю ≤ 1e9, ненулевые ≥ 1e-9. Ошибок в ответе — не больше 50.
+- CSV: пустой файл и строка из одних разделителей — 422 `csv.empty`, а не 500; ячейки с `= + - @` — текст.
 - Фронт: никакого `dangerouslySetInnerHTML`, все пользовательские строки только как текст; файл читается локально через FileReader, лимит 256 КБ, только `.json`/`.csv`.
-- Никаких секретов в репозитории. Зависимости закреплены по версиям.
+- Никаких секретов в репозитории. Зависимости закреплены по версиям (`fastapi==0.140.13`, `starlette==1.10.0`, `uvicorn==0.38.0`, `jsonschema==4.25.1`, `httpx==0.28.1` и др., `requirements.txt`).
 
 ## 6. Тесты бэкенда (pytest)
 
-Обязательны все P01–P16 из `data/TESTS_PUBLIC.md`, сверка с `expected_public_metrics.json` с допуском 0.01, плюс: детерминизм (два вызова → одинаковые байты), неизменность входа, P003 → `no_changes_needed`, ни одной автоматизации на `manual_only` для P001–P003, `suggested_scenario` каждого примера проходит валидацию сценария, синтетический процесс из 30 шагов и из 1 шага, нулевые времена (проценты `null`), лимит тела, заголовки безопасности.
+Обязательны все P01–P16 из `data/TESTS_PUBLIC.md`, сверка с `expected_public_metrics.json` с допуском 0.01, плюс: детерминизм (два вызова → одинаковые байты, в том числе 100 одинаковых запросов), неизменность входа на всех маршрутах, P003 → `no_changes_needed`, ни одной автоматизации на `manual_only` для P001–P003, `suggested_scenario` каждого примера проходит валидацию сценария, синтетические процессы из 30 шагов и из 1 шага, нулевые времена (проценты `null`), лимит тела, заголовки безопасности, экономика, перестройка, самопроверка, слой ИИ без сети (подменный клиент), разбор враждебного ввода.
+
+Фактический прогон (`.venv/bin/python -m pytest -q`, Python 3.12.15, macOS 26.7.1 arm64): **245 passed, 1538 subtests passed за 1,66 с**, одно предупреждение об устаревании в `starlette.testclient`.
+
+| Файл | Тестов | Что проверяет |
+|---|---|---|
+| `tests/test_public.py` | 16 | Публичные P01–P16 |
+| `tests/test_core.py` | 13 | Прежний фасад `core.py` и маршруты `/api/evaluate`, `/api/examples` |
+| `tests/test_validation.py` | 29 | Схема, логика, сценарий, политики, пороги, сообщения |
+| `tests/test_analysis.py` | 38 | Сигналы, выбор технологий, вердикты, примеры V01–V10 |
+| `tests/test_api.py` | 24 | Маршруты `/api/v1`, формат ошибок, коды ответов |
+| `tests/test_hardening.py` | 37 | Unicode и разбор JSON, CSV, заголовки и CORS, обход путей, лимит частоты, нагрузка, крайние числа, детерминизм |
+| `tests/test_economics.py` | 14 | `/economics`: формулы, отсутствие затрат, ошибки ввода |
+| `tests/test_restructure.py` | 41 | `/restructure` и `/restructure/suggest`: операции, политики, ошибки |
+| `tests/test_selfcheck.py` | 6 | `/selfcheck`: 16/16, детерминизм, изоляция сбоя одной проверки |
+| `tests/test_ai.py` | 27 | Слой ИИ: резервный режим, проверка чисел, политики черновика, конфигурация, ошибки |
+| **Итого** | **245** | |
