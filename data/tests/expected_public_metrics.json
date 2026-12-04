@@ -1,0 +1,38 @@
+{
+  "P001_as_is": {
+    "active_minutes": 68,
+    "waiting_minutes": 245,
+    "cycle_minutes": 313,
+    "monthly_labor_hours": 1133.333333,
+    "monthly_labor_cost_rub": 1360000.0
+  },
+  "P001_to_be": {
+    "active_minutes": 42,
+    "waiting_minutes": 206,
+    "cycle_minutes": 248,
+    "monthly_labor_hours": 700.0,
+    "monthly_labor_cost_rub": 840000.0
+  },
+  "P001_delta": {
+    "active_saved_per_case_min": 26,
+    "cycle_saved_per_case_min": 65,
+    "monthly_labor_hours_saved": 433.333333,
+    "gross_labor_saving_rub_per_month": 520000.0,
+    "active_reduction_percent": 38.2353,
+    "cycle_reduction_percent": 20.7668
+  },
+  "P002_as_is": {
+    "active_minutes": 155,
+    "waiting_minutes": 525,
+    "cycle_minutes": 680,
+    "monthly_labor_hours": 103.333333,
+    "monthly_labor_cost_rub": 144666.666667
+  },
+  "P003_as_is": {
+    "active_minutes": 2.9,
+    "waiting_minutes": 3.4,
+    "cycle_minutes": 6.3,
+    "monthly_labor_hours": 14.5,
+    "monthly_labor_cost_rub": 15950.0
+  }
+}
