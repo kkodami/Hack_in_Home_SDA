@@ -16,21 +16,29 @@ NUMBER_RE = re.compile(r"^[+-]?(\d+([.,]\d*)?|[.,]\d+)([eE][+-]?\d+)?$")
 
 
 def _delimiter(header_line):
+    """Разделитель по строке заголовка: «;», если точек с запятой больше, чем запятых."""
     return ";" if header_line.count(";") > header_line.count(",") else ","
 
 
 def _number(text):
-    t = text.strip().replace(" ", "").replace(" ", "")
+    """Ячейка → int/float или None, если это не число (формула, текст, бесконечность, исчезающе малое)."""
+    t = text.strip().replace("\u00a0", "").replace(" ", "")
     if not NUMBER_RE.match(t):
         return None
     value = float(t.replace(",", "."))
     if not math.isfinite(value):
         return None
+    if value == 0 and any(ch in "123456789" for ch in t.lower().partition("e")[0]):
+        return None  # 1e-400: ненулевое значение, которое float превратил бы в 0
     return int(value) if value.is_integer() and "." not in t and "," not in t and "e" not in t.lower() else value
 
 
 def parse_csv(text, meta):
-    """→ (process | None, errors, info)."""
+    """Текст CSV + параметры процесса → (process | None, errors, info).
+
+    Ячейки — только текст и числа: формулы не вычисляются (в числовой колонке «=1+1» — ошибка «не число»,
+    в текстовой — остаётся обычной строкой).
+    """
     errors = []
     if not isinstance(text, str):
         return None, [make_error("csv.type", "csv", "Поле csv должно быть строкой с содержимым файла.",
@@ -44,7 +52,7 @@ def parse_csv(text, meta):
             errors.append(make_error("csv.meta_unknown_field", f"process.{key}",
                                      f"Параметры процесса: лишнее поле «{short(key, 40)}».",
                                      "Допустимые поля: " + ", ".join(META_KEYS) + "."))
-    text = text.lstrip("﻿")
+    text = text.lstrip("\ufeff")
     lines = text.splitlines()
     first = next((ln for ln in lines if ln.strip()), "")
     if not first:
@@ -59,7 +67,11 @@ def parse_csv(text, meta):
         return None, errors + [make_error("csv.malformed", "csv", f"CSV не удалось разобрать: {short(str(exc), 120)}.",
                                           "Проверьте кавычки и разделители.")], {}
     rows = [(n + 1, r) for n, r in enumerate(rows) if any(c.strip() for c in r)]
-    header_line, header = rows[0]
+    if not rows:  # например, строка из одних разделителей «,,,,»
+        errors.append(make_error("csv.empty", "csv", "CSV пуст: нет строки заголовка и этапов.",
+                                 "Первая строка — заголовок: " + ",".join(COLUMNS) + "."))
+        return None, errors, {}
+    _, header = rows[0]
     header = [h.strip().lower() for h in header]
     for i, h in enumerate(header):
         if h not in COLUMNS:

@@ -18,6 +18,8 @@ router = APIRouter(prefix="/api/v1", tags=["v1"])
 
 
 class ApiError(Exception):
+    """Ошибка API: HTTP-статус и список ошибок в едином формате {ok: false, errors: [...]}."""
+
     def __init__(self, status, errors, warnings=None):
         super().__init__(status)
         self.status = status
@@ -34,7 +36,11 @@ class ApiError(Exception):
 # ------------------------------------------------------------------ разбор тела
 
 class _NonFinite(ValueError):
-    pass
+    """Число в JSON не представимо конечным float (NaN, Infinity, 1e999)."""
+
+
+class _Underflow(ValueError):
+    """Ненулевое число в JSON настолько мало, что float превращает его в 0 (1e-400)."""
 
 
 class _DuplicateKey(ValueError):
@@ -51,6 +57,8 @@ def _parse_float(text):
     value = float(text)
     if not math.isfinite(value):
         raise _NonFinite(text)
+    if value == 0 and any(ch in "123456789" for ch in text.lower().partition("e")[0]):
+        raise _Underflow(text)
     return value
 
 
@@ -63,19 +71,38 @@ def _pairs(pairs):
     return obj
 
 
-def _depth_ok(value, limit):
+def _has_lone_surrogate(text):
+    """Escape \\ud800 без пары даёт строку, которую нельзя закодировать в UTF-8 (и вернуть в ответе)."""
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return True
+    return False
+
+
+def structure_problem(value, max_depth):
+    """Итеративный обход разобранного JSON → None, «too_deep» или «lone_surrogate»."""
     stack = [(value, 1)]
     while stack:
         item, depth = stack.pop()
-        if isinstance(item, (dict, list)):
-            if depth > limit:
-                return False
-            children = item.values() if isinstance(item, dict) else item
-            stack.extend((child, depth + 1) for child in children if isinstance(child, (dict, list)))
-    return True
+        if isinstance(item, str):
+            if _has_lone_surrogate(item):
+                return "lone_surrogate"
+        elif isinstance(item, (dict, list)):
+            if depth > max_depth:
+                return "too_deep"
+            if isinstance(item, dict):
+                if any(_has_lone_surrogate(key) for key in item):
+                    return "lone_surrogate"
+                children = item.values()
+            else:
+                children = item
+            stack.extend((child, depth + 1) for child in children if isinstance(child, (str, dict, list)))
+    return None
 
 
 def parse_json_bytes(raw):
+    """Байты тела → объект JSON. Любая проблема разбора — ApiError 400 с понятным сообщением."""
     def bad(code, message, hint):
         return ApiError(400, [make_error(code, "$", message, hint)])
     if not raw or not raw.strip():
@@ -90,6 +117,9 @@ def parse_json_bytes(raw):
     except _NonFinite as exc:
         raise bad("request.non_finite", f"JSON содержит недопустимое число {short(str(exc), 30)}: NaN и Infinity не поддерживаются.",
                   "Замените значение обычным конечным числом.") from None
+    except _Underflow as exc:
+        raise bad("limits.number_too_small", f"JSON содержит число {short(str(exc), 30)}: оно слишком мало и "
+                  "при чтении превратилось бы в 0.", "Укажите 0 или число не меньше 0.000000001.") from None
     except _DuplicateKey as exc:
         raise bad("request.duplicate_key", f"В JSON-объекте ключ «{short(exc.key, 40)}» встречается дважды — неясно, какое значение использовать.",
                   "Оставьте один экземпляр ключа.") from None
@@ -102,9 +132,13 @@ def parse_json_bytes(raw):
     except ValueError as exc:  # например, слишком длинное целое
         raise bad("request.invalid_json", f"Не удалось прочитать JSON: {short(str(exc), 80)}.",
                   "Проверьте числа и структуру JSON.") from None
-    if not _depth_ok(return_value, LIMITS["max_json_depth"]):
+    problem = structure_problem(return_value, LIMITS["max_json_depth"])
+    if problem == "too_deep":
         raise bad("request.too_deep", "JSON слишком глубоко вложен.",
                   f"Допускается не более {LIMITS['max_json_depth']} уровней вложенности.")
+    if problem == "lone_surrogate":
+        raise bad("request.encoding", "Строка в JSON содержит непарный суррогат Unicode (escape \\ud800–\\udfff без пары).",
+                  "Удалите повреждённый символ или сохраните файл в UTF-8 заново.")
     return return_value
 
 
@@ -125,6 +159,7 @@ def _json_reason(msg):
 
 
 async def read_body(request, required, optional=()):
+    """Тело запроса → dict с обязательными и необязательными полями; лишние/отсутствующие поля — 422."""
     raw = await request.body()
     body = parse_json_bytes(raw)
     if not isinstance(body, dict):
@@ -160,6 +195,7 @@ def _check_process(process):
 # ------------------------------------------------------------------ справочники
 
 def _load_samples():
+    """Примеры процессов из data/processes и подходящие к ним сценарии — белый список для /samples."""
     samples, scenarios = {}, {}
     for path in sorted((DATA_DIR / "processes").glob("*.json")):
         obj = json.loads(path.read_text(encoding="utf-8"))
@@ -286,6 +322,7 @@ async def analyze(request: Request):
 
 
 def _validate_pair(body):
+    """Проверка процесса и (необязательного) сценария вместе: все ошибки обоих сразу."""
     process, scenario = body["process"], body.get("scenario")
     if process is None:
         raise ApiError(422, [make_error("request.missing_process", "$", "Процесс не передан (process = null).",

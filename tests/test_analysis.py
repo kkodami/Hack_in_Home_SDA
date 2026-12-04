@@ -4,7 +4,7 @@ import unittest
 
 from architect import analysis, calc
 from architect.validation import validate_process, validate_scenario, validate_settings
-from helpers import deepcopy, process, scenario, synthetic
+from helpers import DATA, deepcopy, process, scenario, synthetic
 
 DEFAULTS = validate_settings(None)[1]
 REQUIRED_REC_KEYS = {"kind", "technology", "problem", "rationale", "arguments", "alternatives_rejected",
@@ -176,6 +176,246 @@ class AnalysisTests(unittest.TestCase):
         rec = run(p)["steps"][0]["recommendation"]
         self.assertEqual(rec["technology"], "none")
         self.assertEqual(rec["kind"], "organizational")
+        self.assertIn("существующей автоматизации", rec["rationale"])
+        self.assertNotIn("четырёх глаз", rec["rationale"])
+
+
+EXAMPLES = DATA.parent / "examples" / "valid"
+
+
+def example(name):
+    return json.loads((EXAMPLES / f"{name}.json").read_text(encoding="utf-8"))
+
+
+def all_processes():
+    return [process(p) for p in ("P001", "P002", "P003")] + [example(f"V{i:02d}") for i in range(1, 11)]
+
+
+def step(result, step_id):
+    return next(s for s in result["steps"] if s["step_id"] == step_id)
+
+
+def codes_of(st):
+    return {sg["code"] for sg in st["signals"]}
+
+
+class ExpertReviewTests(unittest.TestCase):
+    """Поведение движка на опубликованных примерах глазами эксперта: без ложных сигналов и пропусков."""
+
+    def test_waiting_signal_needs_contribution_to_process_waiting(self):
+        r = run(process("P001"))
+        s4 = step(r, "s4")
+        # s4: 60 мин ожидания при 15 мин работы, вклад 24,49% ≥ 20% — второе по величине узкое место, сигнал остаётся
+        self.assertIn("waiting_bottleneck", codes_of(s4))
+        self.assertIn("вклад в суммарное ожидание процесса 24,49%", s4["signals"][0]["evidence"])
+        # порог раскрыт и редактируется: при минимальном вкладе 25% у s4 сигнала нет, у s5 (48,98%) — есть
+        strict = run(process("P001"), dict(DEFAULTS, min_waiting_share_pct=25))
+        self.assertNotIn("waiting_bottleneck", codes_of(step(strict, "s4")))
+        self.assertEqual(step(strict, "s4")["recommendation"]["kind"], "keep")
+        self.assertIn("waiting_bottleneck", codes_of(step(strict, "s5")))
+
+    def test_V05_all_manual_only_only_main_queues_flagged(self):
+        r = run(example("V05"))
+        waiting = {s["step_id"] for s in r["steps"] if "waiting_bottleneck" in codes_of(s)}
+        self.assertEqual(waiting, {"s3", "s6"})
+        self.assertEqual(r["verdict"]["main_bottleneck_step_id"], "s6")
+        for s in r["steps"]:
+            rec = s["recommendation"]
+            self.assertEqual(rec["technology"], "manual")
+            self.assertIsNone(rec["effect_hypothesis"]["processing_factor"])
+        s1 = step(r, "s1")["recommendation"]
+        self.assertEqual(s1["kind"], "keep")
+        self.assertIn("минимального вклада 20%", s1["rationale"])
+        self.assertIn("1\u00a0440 мин", s1["rationale"])
+        self.assertIn("Активное время не меняется", r["verdict"]["summary"])
+        self.assertTrue(any("manual_only" in o for o in r["verdict"]["observations"]))
+        self.assertEqual(r["suggested_effect"]["delta"]["gross_labor_saving_rub_per_month"], 0)
+
+    def test_V06_fully_automated_no_changes(self):
+        r = run(example("V06"))
+        self.assertEqual(r["verdict"]["status"], "no_changes_needed")
+        self.assertEqual(r["verdict"]["flagged_steps"], [])
+        for s in r["steps"]:
+            self.assertEqual((s["recommendation"]["kind"], s["recommendation"]["technology"]), ("keep", "none"))
+            self.assertFalse(s["facts"]["material"])
+        self.assertTrue(any("машинное время" in x for x in r["verdict"]["reasons"]))
+        self.assertIn("все этапы выполняет сервис", r["verdict"]["summary"])
+
+    def test_V07_single_human_step_with_errors(self):
+        r = run(example("V07"))
+        self.assertEqual(r["verdict"]["flagged_steps"], ["s4", "s5"])
+        s4 = step(r, "s4")["recommendation"]
+        self.assertEqual((s4["kind"], s4["technology"]), ("assist", "classic_ml"))
+        self.assertIn("Специалист по документам принимает решение самостоятельно", s4["human_control"])
+        self.assertTrue(any("разметку нужно очистить" in x for x in s4["limitations"]))
+        self.assertEqual(s4["effect_hypothesis"]["waiting_factor"], 0.9)  # исполнитель остаётся человеком
+        self.assertEqual(step(r, "s5")["recommendation"]["kind"], "organizational")
+        for sid in ("s1", "s2", "s3", "s6", "s7", "s8"):
+            self.assertEqual(step(r, sid)["recommendation"]["technology"], "none")
+
+    def test_V08_zero_times(self):
+        r = run(example("V08"))
+        self.assertEqual(r["verdict"]["status"], "no_changes_needed")
+        self.assertIn("нулевые времена", r["verdict"]["summary"])
+        for s in r["steps"]:
+            self.assertEqual(s["signals"], [])
+            self.assertIn("нулевые времена", s["recommendation"]["rationale"])
+
+    def test_V03_single_step_no_share_signal_and_small_effect_caveat(self):
+        r = run(example("V03"))
+        s1 = r["steps"][0]
+        self.assertNotIn("high_active_share", codes_of(s1))
+        self.assertEqual(s1["recommendation"]["technology"], "template_automation")
+        self.assertTrue(any(x.startswith("Эффект невелик") for x in s1["recommendation"]["limitations"]))
+        self.assertIn("из 1 этапа", r["verdict"]["title"])
+        self.assertNotIn("1 из 1 этапов", r["verdict"]["title"] + r["verdict"]["summary"])
+
+    def test_V10_expert_judgment_low_volume_and_other(self):
+        p = example("V10")
+        r = run(p)
+        for sid in ("step-A.2", "шаг-Б.1"):
+            rec = step(r, sid)["recommendation"]
+            self.assertEqual(rec["technology"], "manual")
+            ml = next(a for a in rec["alternatives_rejected"] if a["technology"] == "classic_ml")
+            self.assertIn("120 экземпляров в месяц < порога 500", ml["reason"])
+        for sid in ("step-A.1", "шаг-Б.2"):
+            rec = step(r, sid)["recommendation"]
+            self.assertEqual(rec["technology"], "manual")
+            self.assertIn("декомпозиция", rec["rationale"])
+        p["monthly_volume"] = 600
+        rec = step(run(p), "step-A.2")["recommendation"]
+        self.assertEqual((rec["kind"], rec["technology"]), ("assist", "classic_ml"))
+        self.assertIn("Эксперт по продуктам принимает решение самостоятельно", rec["human_control"])
+
+    def test_V09_short_steps_at_high_volume_are_material(self):
+        r = run(example("V09"))
+        s2 = step(r, "s2")
+        self.assertIsNone(s2["facts"]["automated_reason"])
+        self.assertEqual(s2["recommendation"]["technology"], "rules_api")
+        self.assertIn("порога крупного этапа 160 ч/мес", s2["signals"][0]["evidence"])
+        lenient = run(example("V09"), dict(DEFAULTS, high_monthly_hours=10 ** 6))
+        self.assertEqual(step(lenient, "s2")["recommendation"]["technology"], "none")
+
+    def test_human_check_floor(self):
+        r = run(example("V02"))
+        eh = step(r, "s2")["recommendation"]["effect_hypothesis"]
+        self.assertEqual(eh["processing_factor"], 0.67)
+        self.assertEqual(eh["processing_floor_min"], 2)
+        self.assertIn("не короче 2 мин", eh["processing_assumption"])
+        floor = DEFAULTS["min_human_check_min"]
+        for p in all_processes():
+            for s, src in zip(run(p)["steps"], p["steps"]):
+                rec = s["recommendation"]
+                if rec["kind"] == "assist":
+                    with self.subTest(pid=p["process_id"], step=src["step_id"]):
+                        self.assertGreaterEqual(rec["effect_hypothesis"]["processing_min_after"] + 1e-9,
+                                                min(floor, src["processing_min"]))
+        p = synthetic(1)
+        p["steps"][0].update(action_type="document_analysis", automation_policy="human_review", role="Специалист",
+                             processing_min=2, waiting_min=0, error_rate=0)
+        p["steps"][0].pop("description", None)
+        p["monthly_volume"] = 100000
+        rec = run(p)["steps"][0]["recommendation"]
+        self.assertNotEqual(rec["kind"], "assist")  # этап 2 мин, проверка не короче 2 мин → экономии не остаётся
+        self.assertTrue(any("экономии не остаётся" in a["reason"] for a in rec["alternatives_rejected"]))
+
+    def test_reporting_template_cue_beats_llm(self):
+        rec = step(run(example("V01")), "s7")["recommendation"]
+        self.assertEqual((rec["kind"], rec["technology"]), ("assist", "template_automation"))
+        self.assertIn("Юрист", rec["human_control"])
+
+    def test_keywords_match_word_start_only(self):
+        self.assertNotIn("free_text", analysis._cues("Учёт контекста клиента"))
+        self.assertNotIn("structured", analysis._cues("Предложения по формулировкам"))
+        self.assertNotIn("structured", analysis._cues("Нестандартный случай"))
+        self.assertNotIn("no_api", analysis._cues("Проверка переноса строк в интерфейсе"))
+        self.assertEqual(analysis._cues("Неструктурированный скан")["scan"], ["скан", "неструктур"])
+        self.assertIn("structured", analysis._cues("Проверка по фиксированным формулам"))
+
+    def test_service_waiting_gets_service_measures(self):
+        p = synthetic(2)
+        p["steps"][0].update(role="Сервис", action_type="data_lookup", processing_min=0.5, waiting_min=120, error_rate=0)
+        p["steps"][1].update(role="Оператор", action_type="data_entry", processing_min=5, waiting_min=5, error_rate=0)
+        rec = run(p)["steps"][0]["recommendation"]
+        self.assertEqual((rec["kind"], rec["technology"]), ("organizational", "none"))
+        self.assertIn("по событию", rec["rationale"])
+        self.assertNotIn("SLA", rec["rationale"] + rec["effect_hypothesis"]["waiting_assumption"])
+
+    def test_waiting_factor_depends_on_who_executes(self):
+        p = synthetic(2)
+        p["steps"][0].update(role="Оператор", action_type="data_entry", automation_policy="allow", processing_min=10,
+                             waiting_min=200, error_rate=0)
+        p["steps"][0].pop("description", None)
+        p["steps"][1].update(waiting_min=0, processing_min=1, error_rate=0)
+        rec = run(p)["steps"][0]["recommendation"]
+        self.assertEqual(rec["kind"], "automate")
+        self.assertEqual(rec["effect_hypothesis"]["waiting_factor"], 0.85)
+
+    def test_distributed_waiting_observation(self):
+        v04 = run(example("V04"))
+        self.assertFalse(any("waiting_bottleneck" in codes_of(s) for s in v04["steps"]))
+        self.assertTrue(any("распределено по этапам" in o for o in v04["verdict"]["observations"]))
+        self.assertEqual(run(process("P003"))["verdict"]["observations"], [])
+
+    def test_assumptions_explain_basis(self):
+        for p in all_processes():
+            for s in run(p)["steps"]:
+                eh = s["recommendation"]["effect_hypothesis"]
+                with self.subTest(pid=p["process_id"], step=s["step_id"]):
+                    if eh["processing_factor"] is not None:
+                        self.assertIn("Основание:", eh["processing_assumption"])
+                        self.assertIn("не прогноз", eh["processing_assumption"])
+                    if eh["waiting_factor"] is not None:
+                        self.assertIn("Основание:", eh["waiting_assumption"])
+
+    def test_verdict_summary_does_not_repeat_reasons(self):
+        for p in all_processes():
+            v = run(p)["verdict"]
+            sentences = [x.strip() for x in v["summary"].split(". ") if len(x.strip()) > 20]
+            with self.subTest(pid=p["process_id"]):
+                for reason in v["reasons"]:
+                    for sentence in sentences:
+                        self.assertNotIn(sentence.rstrip("."), reason)
+
+    def test_texts_grammar_and_no_artifacts(self):
+        bad = ("None", "  ", "..", ": :", "этапов этапов", " 1 из 1 этапов")
+        for p in all_processes():
+            r = run(p)
+            texts = [r["verdict"]["title"], r["verdict"]["summary"], *r["verdict"]["reasons"]]
+            for s in r["steps"]:
+                rec = s["recommendation"]
+                texts += [rec["problem"], rec["rationale"], rec["policy_note"], *rec["arguments"], *rec["limitations"],
+                          *(a["reason"] for a in rec["alternatives_rejected"]), *(x["mitigation"] for x in rec["risks"])]
+                for k in ("processing_assumption", "waiting_assumption"):
+                    if rec["effect_hypothesis"][k]:
+                        texts.append(rec["effect_hypothesis"][k])
+            for t in texts:
+                with self.subTest(pid=p["process_id"], text=t[:60]):
+                    self.assertTrue(t.strip())
+                    for b in bad:
+                        self.assertNotIn(b, t)
+
+    def test_no_hardcoding_on_examples(self):
+        for name in ("V05", "V07", "V10"):
+            p = example(name)
+            original = techs(run(p))
+            p["process_id"], p["name"] = "X", "Неизвестный процесс"
+            for i, s in enumerate(p["steps"]):
+                s["step_id"], s["name"] = f"n{i}", f"Этап {i}"
+                s["next_steps"] = [f"n{i + 1}"] if i + 1 < len(p["steps"]) else []
+            self.assertEqual(validate_process(p)[0], [])
+            self.assertEqual(list(original.values()), list(techs(run(p)).values()))
+
+    def test_examples_suggested_scenarios_validate(self):
+        for p in all_processes():
+            with self.subTest(pid=p["process_id"]):
+                self.assertEqual(validate_scenario(p, run(p)["suggested_scenario"])[0], [])
+
+    def test_new_settings_are_disclosed_and_validated(self):
+        for key in ("min_waiting_share_pct", "high_monthly_hours", "min_volume_for_ml", "min_human_check_min"):
+            self.assertIn(key, DEFAULTS)
+        errors, _ = validate_settings({"min_waiting_share_pct": 101})
+        self.assertTrue(errors)
 
 
 class CalcTests(unittest.TestCase):

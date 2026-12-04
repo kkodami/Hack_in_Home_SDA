@@ -4,16 +4,21 @@
 процессов в выборе не участвуют: всё выводится из числовых полей, типа действия, роли,
 политики и (как слабый признак) ключевых слов описания этапа.
 """
-from decimal import Decimal
+import re
+from decimal import ROUND_UP, Decimal
 
 from . import calc
 from .calc import CTX, D, HUNDRED, SIXTY, ZERO, out, pct_ru, ru
-from .catalog import (ACTION_NAME, AUTOMATED_ROLES, DEFAULT_PROCESSING_FACTORS, ENGINE, KEYWORDS,
-                      NON_AUTOMATION_TECHNOLOGIES, ROUTINE_ACTIONS, TECHNOLOGY_BY_ID, WAITING_FACTOR_AUTOMATED,
-                      WAITING_FACTOR_MANUAL)
+from .catalog import (ACTION_NAME, AUTOMATED_ROLES, CUE_GROUPS_BY_TECHNOLOGY, DEFAULT_PROCESSING_FACTORS, ENGINE,
+                      FACTOR_BASIS, FACTOR_NOTE, KEYWORD_EXCLUSIONS, KEYWORDS, ROUTINE_ACTIONS,
+                      SMALL_EFFECT_HOURS_MULTIPLIER, TECHNOLOGY_BY_ID, WAITING_BASIS_AUTOMATED, WAITING_BASIS_MANUAL,
+                      WAITING_BASIS_SERVICE,
+                      WAITING_FACTOR_AUTOMATED, WAITING_FACTOR_MANUAL)
 
 MAX_TEXT = 2000
 SEVERITY_ORDER = {"high": 0, "medium": 1, "low": 2}
+HUMAN_CHECK_TECH = ("ocr_llm_human_review", "llm_assistant", "classic_ml")
+_WORD_START = r"(?<![0-9a-zа-яё])"
 
 
 def _clip(text, limit=MAX_TEXT):
@@ -24,13 +29,45 @@ def _cmp(value, threshold):
     return "≥" if value >= threshold else "<"
 
 
+def _plural(n, one, few, many):
+    n = abs(int(n))
+    if n % 10 == 1 and n % 100 != 11:
+        return one
+    if n % 10 in (2, 3, 4) and n % 100 not in (12, 13, 14):
+        return few
+    return many
+
+
+def _of_steps(n):
+    """«из 1 этапа», «из 6 этапов» — родительный падеж после «из»."""
+    return f"из {n} {'этапа' if n % 10 == 1 and n % 100 != 11 else 'этапов'}"
+
+
+def _cap(text):
+    return text[:1].upper() + text[1:] if text else text
+
+
+def _volume_phrase(volume):
+    """«при 1 000 экземплярах в месяц», «при 1 экземпляре в месяц»."""
+    word = "экземпляре" if volume % 10 == 1 and volume % 100 != 11 else "экземплярах"
+    return f"при {ru(volume, 0)} {word} в месяц"
+
+
+def _role_automated(role_key):
+    return any(role_key == r or role_key.startswith(r + " ") or role_key.startswith(r + "-") for r in AUTOMATED_ROLES)
+
+
 def _cues(description):
+    """Ключевые слова описания с начала слова → {группа: [найденные основы]}."""
     text = (description or "").casefold()
     found = {}
     for group, words in KEYWORDS.items():
-        hits = [w for w in words if w in text]
-        if group == "structured" and "неструктур" in text:
-            hits = [w for w in hits if w != "структурир"]
+        hits = []
+        for w in words:
+            for m in re.finditer(_WORD_START + re.escape(w), text):
+                if not any(text.startswith(x, m.start()) for x in KEYWORD_EXCLUSIONS):
+                    hits.append(w)
+                    break
         if hits:
             found[group] = hits
     return found
@@ -41,6 +78,13 @@ def _quote(description):
     return d if len(d) <= 160 else d[:159] + "…"
 
 
+def _times(value):
+    """«в 40 раз», «в 3 раза», «в 2,22 раза»."""
+    if value != value.to_integral_value():
+        return f"в {ru(value)} раза"
+    return f"в {ru(value)} {_plural(int(value), 'раз', 'раза', 'раз')}"
+
+
 # ------------------------------------------------------------------ факты и сигналы
 
 def _facts(process, settings):
@@ -49,16 +93,16 @@ def _facts(process, settings):
     total_p = calc.dsum(D(s["processing_min"]) for s in steps)
     total_w = calc.dsum(D(s["waiting_min"]) for s in steps)
     total_c = CTX.add(total_p, total_w)
+    big_h = D(settings["high_monthly_hours"])
     result = []
     for i, s in enumerate(steps):
         p, w = D(s["processing_min"]), D(s["waiting_min"])
         hours = CTX.divide(CTX.multiply(volume, p), SIXTY)
         cost = CTX.divide(CTX.multiply(CTX.multiply(volume, p), rate), SIXTY)
-        role_key = s["role"].strip().casefold()
-        if role_key in AUTOMATED_ROLES:
+        if _role_automated(s["role"].strip().casefold()):
             reason = "role"
-        elif p < 1:
-            reason = "tiny_processing"
+        elif p < 1 and hours < big_h:
+            reason = "tiny_processing"  # ручной работы почти нет и объём не делает этап крупным
         else:
             reason = None
         result.append({
@@ -72,45 +116,73 @@ def _facts(process, settings):
             "cues": _cues(s.get("description")),
             "total_p": total_p,
         })
-    totals = {"p": total_p, "w": total_w, "c": total_c, "volume": volume, "rate": rate}
+    totals = {"p": total_p, "w": total_w, "c": total_c, "volume": volume, "rate": rate, "n": len(steps)}
     return result, totals
 
 
-def _signals(f, st):
+def _material(f, st):
+    """Существенность работы этапа: (минуты и часы выше порогов) или крупный объём часов."""
+    p, hours = f["p"], f["hours"]
+    min_p, min_h, big_h = D(st["min_processing_min"]), D(st["min_monthly_hours"]), D(st["high_monthly_hours"])
+    if f["automated_reason"] == "role" or hours < min_h:  # машинное время сервиса — не работа сотрудников
+        return False, None
+    if p >= min_p:
+        return True, "minutes"
+    if hours >= big_h:
+        return True, "volume"
+    return False, None
+
+
+def _work_evidence(f, st, how):
+    p, hours = f["p"], f["hours"]
+    if how == "volume":
+        return (f"{ru(p)} мин на экземпляр < порога {ru(st['min_processing_min'])} мин, но объём даёт {ru(hours)} ч/мес "
+                f"≥ порога крупного этапа {ru(st['high_monthly_hours'])} ч/мес")
+    return (f"{ru(p)} мин ≥ порога {ru(st['min_processing_min'])} мин, {ru(hours)} ч/мес ≥ порога "
+            f"{ru(st['min_monthly_hours'])} ч/мес")
+
+
+def _waiting_test(f, st):
+    """→ (сработал, по доле, по отношению). Отношение засчитывается только при заметном вкладе этапа в ожидание."""
+    w = f["w"]
+    min_w = D(st["min_waiting_min"])
+    ws_thr, ws_min, ratio_thr = D(st["high_waiting_share_pct"]), D(st["min_waiting_share_pct"]), D(st["high_wait_to_work_ratio"])
+    share = f["waiting_share"]
+    by_share = share is not None and share >= ws_thr
+    ratio_ok = (f["ratio"] is not None and f["ratio"] >= ratio_thr) or (f["p"] == 0 and w > 0)
+    by_ratio = ratio_ok and share is not None and share >= ws_min
+    return (w >= min_w and w > 0 and (by_share or by_ratio)), by_share, by_ratio
+
+
+def _signals(f, st, totals):
     s = f["step"]
     p, w, hours = f["p"], f["w"], f["hours"]
     min_p, min_h = D(st["min_processing_min"]), D(st["min_monthly_hours"])
-    material = p >= min_p and hours >= min_h
+    material, how = _material(f, st)
     signals = []
     if s["action_type"] in ROUTINE_ACTIONS and not f["automated"] and material:
         sev = "low" if hours < 3 * min_h else ("medium" if hours < 10 * min_h else "high")
         signals.append({
             "code": "routine_manual_work", "severity": sev, "title": "Рутинная ручная работа",
-            "evidence": (f"тип «{ACTION_NAME[s['action_type']]}», выполняет «{s['role']}»: {ru(p)} мин ≥ порога "
-                         f"{ru(min_p)} мин, {ru(hours)} ч/мес ≥ порога {ru(min_h)} ч/мес"),
+            "evidence": f"тип «{ACTION_NAME[s['action_type']]}», выполняет «{s['role']}»: {_work_evidence(f, st, how)}",
             "metric": "monthly_labor_hours", "value": out(hours, 4), "threshold": st["min_monthly_hours"]})
     share_thr = D(st["high_active_share_pct"])
-    if f["active_share"] is not None and f["active_share"] >= share_thr and material:
+    if totals["n"] > 1 and f["active_share"] is not None and f["active_share"] >= share_thr and material:
         sev = "high" if f["active_share"] >= 2 * share_thr else "medium"
         signals.append({
             "code": "high_active_share", "severity": sev, "title": "Крупная доля активного времени",
             "evidence": (f"доля этапа в активном времени процесса {ru(f['active_share'])}% ≥ порога {ru(share_thr)}% "
-                         f"({ru(p)} мин, {ru(hours)} ч/мес)"),
+                         f"({ru(p)} мин из {ru(totals['p'])} мин, {ru(hours)} ч/мес)"),
             "metric": "active_share_pct", "value": out(f["active_share"], 4), "threshold": st["high_active_share_pct"]})
-    min_w = D(st["min_waiting_min"])
-    ws_thr, ratio_thr = D(st["high_waiting_share_pct"]), D(st["high_wait_to_work_ratio"])
-    by_share = f["waiting_share"] is not None and f["waiting_share"] >= ws_thr
-    by_ratio = f["ratio"] is not None and f["ratio"] >= ratio_thr
-    if f["p"] == 0 and w > 0 and w >= min_w:
-        by_ratio = True  # ожидание при нулевой работе — отношение бесконечно
-    if w >= min_w and (by_share or by_ratio):
-        high = (f["waiting_share"] is not None and f["waiting_share"] >= 2 * ws_thr) or \
-               (f["ratio"] is None and by_ratio) or (f["ratio"] is not None and f["ratio"] >= 3 * ratio_thr)
-        parts = [f"ожидание {ru(w)} мин ≥ порога {ru(min_w)} мин"]
-        if f["waiting_share"] is not None:
-            parts.append(f"доля в суммарном ожидании {ru(f['waiting_share'])}% {_cmp(f['waiting_share'], ws_thr)} порога {ru(ws_thr)}%")
+    hit, by_share, by_ratio = _waiting_test(f, st)
+    if hit:
+        ws_thr, ratio_thr = D(st["high_waiting_share_pct"]), D(st["high_wait_to_work_ratio"])
+        high = (f["waiting_share"] >= 2 * ws_thr) or (f["ratio"] is None) or (f["ratio"] >= 3 * ratio_thr)
+        parts = [f"ожидание {ru(w)} мин ≥ порога {ru(st['min_waiting_min'])} мин",
+                 f"вклад в суммарное ожидание процесса {ru(f['waiting_share'])}% ({ru(w)} из {ru(totals['w'])} мин) "
+                 + (f"≥ порога {ru(ws_thr)}%" if by_share else f"≥ минимального вклада {ru(st['min_waiting_share_pct'])}%")]
         parts.append(f"ожидание/работа = {ru(f['ratio'])} {_cmp(f['ratio'], ratio_thr)} порога {ru(ratio_thr)}"
-                     if f["ratio"] is not None else "активной работы нет, ожидание/работа не ограничено")
+                     if f["ratio"] is not None else "активной работы нет — ожидание целиком простой")
         metric, value, thr = (("waiting_share_pct", f["waiting_share"], st["high_waiting_share_pct"]) if by_share
                               else ("wait_to_work_ratio", f["ratio"], st["high_wait_to_work_ratio"]))
         signals.append({
@@ -118,18 +190,19 @@ def _signals(f, st):
             "evidence": "; ".join(parts), "metric": metric,
             "value": out(value, 4) if value is not None else None, "threshold": thr})
     med, hi = D(st["error_rate_medium"]), D(st["error_rate_high"])
-    if f["err"] is not None and f["err"] >= med and p >= min_p:
+    if f["err"] is not None and f["err"] >= med and (p >= min_p or material or f["automated_reason"] == "role"):
         sev = "high" if f["err"] >= hi else "medium"
         thr = hi if sev == "high" else med
         signals.append({
-            "code": "high_error_rate", "severity": sev, "title": "Высокая доля ошибок",
+            "code": "high_error_rate", "severity": sev,
+            "title": "Высокая доля ошибок" if sev == "high" else "Заметная доля ошибок",
             "evidence": f"доля ошибок {pct_ru(f['err'])} ≥ порога {pct_ru(thr)}",
             "metric": "error_rate", "value": out(f["err"], 6), "threshold": out(thr, 6)})
     return signals, material
 
 
-def _checks(f, st, totals):
-    """Все проверки этапа текстом — для объяснения «почему не меняем»."""
+def _checks(f, st):
+    """Все проверки порогов этапа одной строкой — для прозрачности."""
     p, w, hours = f["p"], f["w"], f["hours"]
     lines = [f"активное время {ru(p)} мин {_cmp(p, D(st['min_processing_min']))} порога {ru(st['min_processing_min'])} мин",
              f"трудозатраты {ru(hours)} ч/мес {_cmp(hours, D(st['min_monthly_hours']))} порога {ru(st['min_monthly_hours'])} ч/мес"]
@@ -138,7 +211,7 @@ def _checks(f, st, totals):
                      f"порога {ru(st['high_active_share_pct'])}%")
     wl = f"ожидание {ru(w)} мин {_cmp(w, D(st['min_waiting_min']))} порога {ru(st['min_waiting_min'])} мин"
     if f["waiting_share"] is not None:
-        wl += f" (доля в ожидании {ru(f['waiting_share'])}%"
+        wl += f" (вклад в ожидание процесса {ru(f['waiting_share'])}%"
         wl += f", ожидание/работа {ru(f['ratio'])})" if f["ratio"] is not None else ")"
     lines.append(wl)
     if f["err"] is None:
@@ -148,33 +221,29 @@ def _checks(f, st, totals):
     return lines
 
 
-def _times(value):
-    """«в 40 раз», «в 3 раза», «в 2,22 раза»."""
-    if value != value.to_integral_value():
-        return f"в {ru(value)} раза"
-    n = int(value)
-    word = "раза" if n % 10 in (2, 3, 4) and n % 100 not in (12, 13, 14) else "раз"
-    return f"в {ru(value)} {word}"
-
-
 def _why_no_signal(f, st):
     """Решающие причины, по которым сигналов нет (без противоречий с перечнем проверок)."""
     p, w, hours = f["p"], f["w"], f["hours"]
     min_p, min_h = D(st["min_processing_min"]), D(st["min_monthly_hours"])
     reasons = []
-    if f["automated"]:
-        reasons.append(f"роль «{f['step']['role']}» означает автоматическую обработку" if f["automated_reason"] == "role"
-                       else f"активное время {ru(p)} мин < 1 мин — ручной работы практически нет")
-    if p < min_p or hours < min_h:
+    if f["automated_reason"] == "role":
+        reasons.append(f"этап выполняет «{f['step']['role']}» — это автоматическая обработка, ручной работы нет")
+    elif f["automated_reason"] == "tiny_processing":
+        reasons.append(f"ручной работы почти нет — {ru(p)} мин на экземпляр, {ru(hours)} ч/мес < порога крупного "
+                       f"этапа {ru(st['high_monthly_hours'])} ч/мес")
+    material, _ = _material(f, st)
+    if not material and f["automated_reason"] is None:
         failed = []
         if p < min_p:
             failed.append(f"активное время {ru(p)} мин < порога {ru(min_p)} мин")
         if hours < min_h:
             failed.append(f"трудозатраты {ru(hours)} ч/мес < порога {ru(min_h)} ч/мес")
-        text = "работа несущественна: " + " и ".join(failed)
+        if p < min_p and hours >= min_h:
+            failed.append(f"объём {ru(hours)} ч/мес не достигает порога крупного этапа {ru(st['high_monthly_hours'])} ч/мес")
+        text = "работа несущественна — " + ", ".join(failed)
         if f["active_share"] is not None and f["active_share"] >= D(st["high_active_share_pct"]):
             text += (f" (доля {ru(f['active_share'])}% в активном времени велика лишь потому, что весь процесс "
-                     f"короткий — {ru(f['total_p'])} мин; без существенности это не сигнал)")
+                     f"короткий — {ru(f['total_p'])} мин)")
         reasons.append(text)
     elif not f["automated"]:
         reasons.append(f"тип «{ACTION_NAME[f['step']['action_type']]}» не относится к рутинным операциям, "
@@ -183,9 +252,14 @@ def _why_no_signal(f, st):
     if w < min_w:
         reasons.append(f"ожидание {ru(w)} мин < порога {ru(min_w)} мин")
     else:
-        reasons.append(f"ожидание {ru(w)} мин не узкое место: доля {ru(f['waiting_share'] or 0)}% < порога "
-                       f"{ru(st['high_waiting_share_pct'])}% и отношение ожидание/работа {ru(f['ratio'] or 0)} < порога "
-                       f"{ru(st['high_wait_to_work_ratio'])}")
+        share = f["waiting_share"] or ZERO
+        saved = CTX.multiply(w, D("0.1"))
+        reasons.append(f"ожидание {ru(w)} мин не узкое место: вклад в ожидание процесса {ru(share)}% < порога "
+                       f"{ru(st['high_waiting_share_pct'])}%"
+                       + (f" и < минимального вклада {ru(st['min_waiting_share_pct'])}% — даже −10% очереди этапа "
+                          f"({ru(saved)} мин) изменили бы ожидание процесса лишь на {ru(CTX.multiply(share, D('0.1')))}%"
+                          if share < D(st["min_waiting_share_pct"]) else
+                          f", а отношение ожидание/работа {ru(f['ratio'] or 0)} < порога {ru(st['high_wait_to_work_ratio'])}"))
     if f["err"] is None:
         reasons.append("доля ошибок не указана (нет данных — сигнал не оценивается)")
     elif f["err"] < D(st["error_rate_medium"]):
@@ -203,26 +277,21 @@ def _tech_text(tech, action, c):
     cue_note = c["cue_note"]
     if tech == "rules_api":
         fit = {
-            "data_entry": ("Ввод полей заменяется приёмом данных из источника через API/интеграцию и автоматической "
-                           "валидацией формы по правилам; вручную разбираются только записи, не прошедшие проверку."),
-            "rule_check": ("Сверка по заранее заданным правилам формализуется в детерминированный набор проверок с журналом "
-                           "срабатываний; специалист разбирает только расхождения."),
-            "data_lookup": ("Сбор данных заменяется регулярной выгрузкой из источников через API/коннекторы в единую витрину; "
+            "data_entry": ("Ввод полей заменяется приёмом данных из источника через API или интеграцию с автоматической "
+                           "валидацией по правилам; вручную разбираются только записи, не прошедшие проверку."),
+            "rule_check": ("Проверка по заранее заданным правилам переводится в детерминированный набор проверок с журналом "
+                           "срабатываний; сотрудник разбирает только расхождения."),
+            "data_lookup": ("Сбор данных заменяется регулярной выгрузкой из источников через API или коннекторы; "
                             "сотрудник контролирует полноту загрузки и разбирает сбои."),
         }[action]
-        mechanism = {
-            "data_entry": "поля поступают из источника через интеграцию, формат проверяется правилами; вручную остаётся разбор отклонённых записей",
-            "rule_check": "проверки выполняются автоматически, человек разбирает только расхождения и исключения",
-            "data_lookup": "выгрузка идёт по расписанию через интеграции, вручную — контроль полноты и разбор сбоев",
-        }[action]
-        limitations = ["Нужен доступ к API или выгрузке источника и согласованный формат данных; наличие интеграции "
-                       "во входных данных не подтверждено и проверяется на этапе проектирования.",
+        limitations = ["Нужен доступ к API или выгрузке источника и согласованный формат данных; во входных данных "
+                       "наличие интеграции не подтверждено — это проверяется при проектировании.",
                        "Правила покрывают только формализованные случаи; исключения остаются ручными, и их доля "
                        "определит фактический эффект."]
         if action == "rule_check":
-            limitations.append("Правила должны быть полными и согласованными с владельцем регламента; изменение регламента "
-                               "требует обновления правил и регрессионных тестов.")
-        risks = [{"title": "Неполнота правил: нестандартные случаи пройдут без проверки", "level": "medium",
+            limitations.append("Правила согласуются с владельцем регламента; при изменении регламента их нужно обновить "
+                               "и перепроверить регрессионными тестами.")
+        risks = [{"title": "Неполнота правил: нестандартный случай пройдёт без проверки", "level": "medium",
                   "mitigation": "Режим «правила + ручной разбор отклонений», контрольная выборка результатов в первые месяцы, журнал срабатываний."},
                  {"title": "Изменение формата или недоступность источника", "level": "medium",
                   "mitigation": "Мониторинг интеграции с оповещением о сбоях и сохранённый ручной порядок работы на время простоя."}]
@@ -231,11 +300,11 @@ def _tech_text(tech, action, c):
                                    "потребовала бы проверки каждого ответа и платы за вызовы без выигрыша в качестве."}]
         if action in ("data_entry", "data_lookup"):
             alternatives.append({"technology": "rpa",
-                                 "reason": "Роботизация интерфейса хрупка к изменениям экранов; оправдана только при отсутствии API, "
-                                           "а в описании этапа таких признаков нет."})
+                                 "reason": "Роботизация интерфейса хрупка к изменениям экранов и оправдана только при отсутствии "
+                                           "API; в описании этапа таких признаков нет."})
         if action == "data_entry":
             alternatives.append({"technology": "ocr_llm_human_review",
-                                 "reason": "Признаков сканов или неструктурированных документов нет — распознавание не требуется."})
+                                 "reason": "Признаков сканов или неструктурированных документов нет — распознавание не нужно."})
         if action == "rule_check":
             alternatives.append({"technology": "classic_ml",
                                  "reason": "Правила известны заранее: обучать модель нечему, а вероятностный результат хуже "
@@ -244,32 +313,30 @@ def _tech_text(tech, action, c):
     elif tech == "rpa":
         fit = (f"Перенос данных выполняет программный робот по фиксированному сценарию в интерфейсе системы; "
                f"выбран, потому что {cue_note or 'у источника нет API'}.")
-        mechanism = "робот переносит данные через интерфейс, человек обрабатывает исключения, на которых робот остановился"
-        limitations = ["Робот зависит от стабильности экранов унаследованной системы: любое изменение интерфейса требует доработки сценария.",
+        limitations = ["Робот зависит от стабильности экранов: любое изменение интерфейса требует доработки сценария.",
                        "Это переходное решение до появления API у источника; после него стоит перейти на интеграцию."]
         risks = [{"title": "Остановка робота после изменения интерфейса", "level": "high",
                   "mitigation": "Мониторинг выполнения, оповещение о сбоях, актуальная ручная инструкция на случай простоя."},
                  {"title": "Учётная запись робота с избыточными правами", "level": "medium",
                   "mitigation": "Отдельная учётная запись с минимальными правами и журналом действий."}]
         alternatives = [{"technology": "rules_api",
-                         "reason": f"Предпочтительный вариант, но {cue_note or 'API у источника нет'} — интеграция требует доработки "
-                                   "источника; вернуться к API, когда он появится."},
+                         "reason": f"Предпочтительный вариант, но {cue_note or 'API у источника нет'} — интеграция требует "
+                                   "доработки источника; вернуться к API, когда он появится."},
                         {"technology": "llm_assistant",
                          "reason": "Перенос данных детерминирован; генеративная модель не нужна и добавила бы риск искажения."}]
         error_how = "робот не допускает опечаток ручного переноса, а поля дополнительно проверяются правилами"
     elif tech == "ocr_llm_human_review":
         if action == "document_analysis":
-            fit = ("Извлечение реквизитов и проверка комплектности документов выполняются автоматически (распознавание "
-                   "сканов при необходимости и извлечение полей), специалист получает предзаполненную карточку с отметками "
-                   "о пропусках и расхождениях и подтверждает её.")
+            fit = ("Документ разбирается автоматически: извлекаются поля и признаки, отмечаются пропуски и расхождения "
+                   "с правилами; сотрудник получает предзаполненную карточку и подтверждает или исправляет её.")
         else:
             fit = (f"Данные вводятся из документов ({cue_note or 'неструктурированный источник'}): поля извлекаются "
                    "распознаванием, оператор сверяет их с оригиналом и подтверждает.")
-        mechanism = ("специалист проверяет предзаполненную карточку вместо ручного просмотра и переноса данных; "
-                     "время на проверку человеком сохраняется в оценке")
-        limitations = ["OCR-часть нужна, только если документы поступают сканами; для цифровых документов достаточно извлечения текста.",
-                       "Качество извлечения зависит от разнообразия форм документов — нужен пилот на реальной выборке с замером точности по полям.",
-                       "Модель не принимает решение о полноте и корректности комплекта: решение остаётся за сотрудником."]
+        limitations = ["Распознавание (OCR) нужно, только если документы приходят сканами; для цифровых документов "
+                       "достаточно извлечения текста.",
+                       "Качество извлечения зависит от разнообразия форм — нужен пилот на реальной выборке с замером "
+                       "точности по каждому полю.",
+                       "Решение о полноте и корректности остаётся за сотрудником; модель только готовит карточку."]
         risks = [{"title": "Ошибки распознавания и пропуск полей", "level": "high" if c["err_high"] else "medium",
                   "mitigation": "Подсветка полей с низкой уверенностью, обязательная сверка с оригиналом, замер точности по полям на пилоте."},
                  {"title": "Значения, которых нет в документе", "level": "high",
@@ -277,23 +344,21 @@ def _tech_text(tech, action, c):
                  {"title": "Персональные и банковские данные во внешнем контуре", "level": "high",
                   "mitigation": "Развёртывание только в контуре банка, без передачи документов во внешние API; маскирование в журналах."}]
         alternatives = [{"technology": "rules_api",
-                         "reason": "Содержание документов вариативно: фиксированные правила проверят формальные реквизиты, но не "
-                                   "извлекут данные из текста документа."},
+                         "reason": "Содержание документов вариативно: правила проверят формальные реквизиты, но не извлекут "
+                                   "данные из текста; они используются внутри решения для сверки извлечённых полей."},
                         {"technology": "llm_assistant",
-                         "reason": "Свободный помощник без фиксированной структуры результата и обязательного подтверждения не даёт контроля; "
-                                   "нужен режим извлечения полей с проверкой."},
+                         "reason": "Свободный помощник без фиксированной структуры результата не даёт контроля по полям; "
+                                   "нужен режим извлечения с обязательным подтверждением."},
                         {"technology": "classic_ml",
-                         "reason": "Задача — извлечение данных, а не оценка; размеченной выборки документов для обучения нет."}]
+                         "reason": "Задача — извлечение данных, а не оценка; размеченной выборки документов во входных данных нет."}]
         error_how = "сверка извлечённых полей с правилами и подсветка расхождений снижает пропуски при ручном просмотре"
     elif tech == "template_automation":
         if action == "notification":
-            fit = ("Уведомление стандартизировано: текст формируется по утверждённому шаблону с подстановкой данных из "
+            fit = ("Сообщение стандартное: текст формируется по утверждённому шаблону с подстановкой данных из "
                    "системы и отправляется автоматически по событию завершения предыдущего этапа.")
-            mechanism = "сообщение формируется и отправляется автоматически по событию; вручную — только нестандартные случаи"
         else:
-            fit = ("Типовой отчёт собирается по утверждённому шаблону из сверенных данных автоматически; сотрудник "
-                   "проверяет итог и вносит нетиповые комментарии.")
-            mechanism = "структура и цифры отчёта заполняются автоматически, вручную — проверка и нетиповые пояснения"
+            fit = ("Документ собирается по утверждённому шаблону с подстановкой данных из системы; сотрудник "
+                   "проверяет итог и дополняет нетиповые части.")
         limitations = ["Нужны утверждённый шаблон и доступ к данным для подстановки.",
                        "Нестандартные случаи остаются ручными."]
         risks = [{"title": "Ошибка в шаблоне тиражируется на все экземпляры", "level": "medium",
@@ -301,38 +366,39 @@ def _tech_text(tech, action, c):
                  {"title": "Устаревшие или неполные данные подстановки", "level": "low",
                   "mitigation": "Проверка обязательных полей перед формированием, контроль статуса доставки."}]
         alternatives = [{"technology": "llm_assistant",
-                         "reason": "Содержание типовое: генерация языковой моделью добавила бы риск искажения формулировок и "
-                                   "стоимость без пользы."},
+                         "reason": "Содержание типовое: генерация языковой моделью добавила бы риск искажения формулировок "
+                                   "и стоимость без пользы."},
                         {"technology": "rpa",
                          "reason": "Формирование по событию через интеграцию надёжнее имитации действий в интерфейсе."}]
         error_how = "исключаются ошибки ручного набора и подстановки"
     elif tech == "llm_assistant":
         fit = ("Цифры и отклонения считаются детерминированно из сверенных данных; языковая модель готовит черновик "
-               "текстовых пояснений, сотрудник проверяет цифры и редактирует текст.")
-        mechanism = ("сотрудник редактирует готовый черновик вместо написания текста с нуля; проверка цифр "
-                     "человеком сохраняется в оценке")
-        limitations = ["Модель не источник цифр: все показатели подставляются из сверенных данных, модель формулирует только текст.",
-                       "Если доля правок черновиков окажется высокой, эффект будет меньше — нужен пилот с замером времени редактирования.",
+               "текстовой части, сотрудник проверяет цифры и редактирует текст.")
+        limitations = ["Модель не источник цифр: показатели подставляются из сверенных данных, модель формулирует только текст.",
+                       "Если черновики придётся сильно переписывать, эффекта не будет — на пилоте замеряется время "
+                       "редактирования и доля принятых черновиков.",
                        "Ответственность за текст остаётся за сотрудником."]
-        risks = [{"title": "Искажение цифр или выдуманные причины отклонений", "level": "high",
+        risks = [{"title": "Искажение цифр или выдуманные причины", "level": "high",
                   "mitigation": "Цифры подставляются из данных, а не генерируются; автоматическая сверка чисел в тексте с источником; утверждение человеком."},
-                 {"title": "Утечка управленческих данных", "level": "high",
-                  "mitigation": "Модель развёрнута в контуре банка, без внешних API; минимально необходимый объём данных в запросе."},
+                 {"title": "Утечка конфиденциальных данных", "level": "high",
+                  "mitigation": "Модель развёрнута в контуре банка, без внешних API; в запрос передаётся минимально необходимый объём данных."},
                  {"title": "Невоспроизводимые формулировки", "level": "low",
-                  "mitigation": "Фиксированные инструкции и структура текста, сохранение версии черновика и итоговой редакции."}]
+                  "mitigation": "Фиксированные инструкции и структура текста, сохранение черновика и итоговой редакции."}]
         alternatives = [{"technology": "template_automation",
-                         "reason": "Шаблон покрывает структуру и цифры, но не пояснение причин, которые от экземпляра к экземпляру разные; "
-                                   "шаблон используется вместе с помощником как источник цифр."},
+                         "reason": "Шаблон покрывает структуру и цифры, но не пояснения, которые от экземпляра к экземпляру "
+                                   "разные; шаблон остаётся источником цифр для черновика."},
                         {"technology": "rules_api",
-                         "reason": "Правила вычислят отклонения, но не сформулируют объяснение; они остаются источником цифр для черновика."}]
+                         "reason": "Правила вычислят отклонения, но не сформулируют текст; они остаются источником цифр."}]
         error_how = "цифры в черновике подставляются из данных и автоматически сверяются с источником, что снижает ошибки переноса"
     elif tech == "classic_ml":
-        fit = ("Модель на истории решений рассчитывает оценку и приоритет случая с объяснением ключевых факторов; "
-               "специалист принимает решение сам, используя оценку как подсказку и для очерёдности.")
-        mechanism = "специалист быстрее ориентируется в случае благодаря предварительной оценке и факторам; решение принимает сам"
-        limitations = ["Нужна размеченная история решений достаточного объёма; во входных данных её наличие не подтверждено.",
+        fit = ("Интерпретируемая модель на истории прошлых решений оценивает случай и показывает ключевые факторы; "
+               "специалист использует оценку как подсказку и для очерёдности разбора, решение принимает сам.")
+        limitations = ["Нужна размеченная история решений; во входных данных её наличие не подтверждено.",
                        "Модель поддерживает, а не заменяет решение; ответственность остаётся за специалистом.",
-                       "Требуется регулярная проверка качества модели и дрейфа данных."]
+                       "Нужны регулярная проверка качества модели и контроль дрейфа данных."]
+        if c["err_high"]:
+            limitations.append(f"Доля ошибок {c['err_text']} означает, что и прошлые решения содержат ошибки: "
+                               "до обучения разметку нужно очистить, иначе модель воспроизведёт те же ошибки.")
         risks = [{"title": "Автоматическое доверие к оценке модели", "level": "high",
                   "mitigation": "Решение фиксирует специалист с обоснованием; выборочный аудит случаев согласия и несогласия с моделью."},
                  {"title": "Смещение и дрейф модели", "level": "medium",
@@ -343,40 +409,48 @@ def _tech_text(tech, action, c):
                          "reason": "Экспертная оценка не сводится к фиксированным правилам — иначе этап был бы проверкой по правилам."},
                         {"technology": "llm_assistant",
                          "reason": "Оценка должна быть воспроизводимой и объяснимой; генеративная модель не даёт стабильного результата."}]
-        error_how = "единая оценка по одинаковым факторам снижает разброс решений"
+        error_how = "единая оценка по одинаковым факторам снижает разброс решений между специалистами"
     else:
         raise ValueError(tech)
-    return {"fit": fit, "mechanism": mechanism, "limitations": limitations, "risks": risks,
-            "alternatives": alternatives, "error_how": error_how}
+    return {"fit": fit, "limitations": limitations, "risks": risks, "alternatives": alternatives, "error_how": error_how}
 
 
-def _choose_technology(action, policy, cues):
-    """→ (technology, cue_note) по таблице раздела 4.4; None — автоматизация не предлагается."""
+def _choose_technology(action, policy, cues, volume, st):
+    """→ (technology | None, cue_note, rejected) по таблице раздела 4.4. rejected — почему технология не предложена.
+    volume=None — «какая технология подошла бы по типу», без проверки объёма (для перечня отклонённых альтернатив)."""
     if action == "data_entry":
         if "scan" in cues:
-            return "ocr_llm_human_review", f"в описании есть признак документов-сканов («{cues['scan'][0]}»)"
+            return "ocr_llm_human_review", f"в описании есть признак документов-сканов («{cues['scan'][0]}»)", None
         if "no_api" in cues:
-            return "rpa", f"в описании есть признак отсутствия API («{cues['no_api'][0]}»)"
-        return "rules_api", None
+            return "rpa", f"в описании есть признак отсутствия API («{cues['no_api'][0]}»)", None
+        return "rules_api", None, None
     if action == "rule_check":
-        return "rules_api", None
+        return "rules_api", None, None
     if action == "data_lookup":
         if "no_api" in cues:
-            return "rpa", f"в описании есть признак отсутствия API («{cues['no_api'][0]}»)"
-        return "rules_api", None
+            return "rpa", f"в описании есть признак отсутствия API («{cues['no_api'][0]}»)", None
+        return "rules_api", None, None
     if action == "document_analysis":
-        return "ocr_llm_human_review", None
+        return "ocr_llm_human_review", None, None
     if action == "notification":
-        return "template_automation", None
+        return "template_automation", None, None
     if action == "reporting":
-        if policy == "human_review" or "free_text" in cues:
-            note = (f"в описании указан свободный текст («{cues['free_text'][0]}»)" if "free_text" in cues
-                    else "политика human_review предполагает проверку результата человеком")
-            return "llm_assistant", note
-        return "template_automation", None
+        if "free_text" in cues:
+            return "llm_assistant", f"в описании указан свободный текст («{cues['free_text'][0]}»)", None
+        if "structured" in cues:
+            return "template_automation", f"в описании указан типовой результат («{cues['structured'][0]}»)", None
+        if policy == "human_review":
+            return ("llm_assistant", "признаков шаблона нет, а политика human_review говорит о результате, который "
+                                     "проверяет человек, — это характерно для нетиповых текстов", None)
+        return "template_automation", None, None
     if action == "expert_judgment":
-        return "classic_ml", None
-    return None, None
+        min_v = D(st["min_volume_for_ml"])
+        if volume is not None and volume < min_v:
+            return None, None, {"technology": "classic_ml",
+                                "reason": f"{ru(volume, 0)} экземпляров в месяц < порога {ru(min_v, 0)}: истории решений "
+                                          "мало, чтобы обучить модель и честно проверить её на отложенной выборке."}
+        return "classic_ml", None, None
+    return None, None, None
 
 
 def _human_control(tech, step, next_name):
@@ -387,20 +461,27 @@ def _human_control(tech, step, next_name):
                 f"до передачи {dest}; поля с низкой уверенностью и расхождения с правилами — полная ручная проверка.")
     if tech == "llm_assistant":
         return (f"{role} проверяет каждый черновик: цифры сверяются с исходными данными, текст редактируется и "
-                f"утверждается человеком до передачи {dest}; без подтверждения черновик не используется.")
+                f"утверждается до передачи {dest}; без подтверждения черновик не используется.")
     if tech == "classic_ml":
         return (f"{role} принимает решение самостоятельно; модель выдаёт только оценку и факторы, решение и его "
-                "обоснование фиксирует специалист, расхождения с оценкой модели анализируются выборочно.")
+                "обоснование фиксирует специалист, расхождения с оценкой модели разбираются выборочно.")
     return (f"{role} подтверждает результат автоматической обработки до передачи {dest}; при срабатывании "
             "исключений или низкой уверенности — полная ручная обработка.")
 
 
-def _waiting_measures(step, action):
+def _waiting_measures(f, action):
+    if f["automated_reason"] == "role":
+        return ["перевод запуска с пакетного расписания на обработку по событию",
+                "мониторинг очереди интеграции с оповещением о задержках"]
     measures = ["SLA на взятие в работу", "напоминания исполнителю при приближении к сроку",
-                "замещение/делегирование при отсутствии исполнителя", "приоритизация очереди по срочности"]
+                "замещение при отсутствии исполнителя", "приоритизация очереди по срочности"]
     if action == "approval":
-        measures.append("согласование пакетами в фиксированные окна")
+        measures.append("передача на согласование полного комплекта с краткой сводкой, чтобы исключить возвраты")
     return measures
+
+
+def _ceil2(value):
+    return value.quantize(Decimal("0.01"), rounding=ROUND_UP)
 
 
 # ------------------------------------------------------------------ рекомендация по этапу
@@ -413,55 +494,80 @@ def _recommend(f, signals, material, st, totals, process, main_bottleneck):
     error_sig = next((x for x in signals if x["code"] == "high_error_rate"), None)
     work_sig = bool(codes & {"routine_manual_work", "high_active_share"})
     p, w, hours, cost = f["p"], f["w"], f["hours"], f["cost"]
+    volume = totals["volume"]
     steps = process["steps"]
     next_name = steps[f["index"] + 1]["name"] if f["index"] + 1 < len(steps) else None
     action_ru = ACTION_NAME[action]
     scale = (f"{ru(p)} мин на экземпляр" + (f" ({ru(f['active_share'])}% активного времени процесса)" if f["active_share"] is not None else "")
-             + f"; при {ru(totals['volume'], 0)} экземплярах в месяц это {ru(hours)} ч и {ru(cost)} ₽ условных трудозатрат")
-    checks = _checks(f, st, totals)
+             + f"; {_volume_phrase(volume)} это {ru(hours)} ч и {ru(cost)} ₽ условных трудозатрат")
+    checks = _checks(f, st)
+    min_h = D(st["min_monthly_hours"])
 
-    tech, cue_note = None, None
+    tech, cue_note, rejected, dropped = None, None, None, None
     if policy != "manual_only" and not f["automated"] and material and (work_sig or error_sig):
-        tech, cue_note = _choose_technology(action, policy, f["cues"])
+        tech, cue_note, rejected = _choose_technology(action, policy, f["cues"], volume, st)
+
+    # Множитель и нижняя граница времени проверки человеком
+    factor, floor = None, None
+    if tech is not None:
+        assist = policy == "human_review" or tech in HUMAN_CHECK_TECH
+        factor = D(str(DEFAULT_PROCESSING_FACTORS[(action, tech)]))
+        if assist:
+            floor_min = D(st["min_human_check_min"])
+            if CTX.multiply(p, factor) < floor_min:
+                raised = _ceil2(CTX.divide(floor_min, p)) if p else D(1)
+                if raised >= 1:
+                    dropped = {"technology": tech,
+                               "reason": f"После внедрения у человека осталась бы проверка не короче {ru(floor_min)} мин, "
+                                         f"а весь этап занимает {ru(p)} мин — экономии не остаётся."}
+                    tech, factor = None, None
+                else:
+                    factor, floor = raised, floor_min
 
     rec = {"kind": "keep", "technology": "none", "problem": "", "rationale": "", "arguments": [],
            "alternatives_rejected": [], "limitations": [], "risks": [], "human_control": None, "policy_note": "",
            "effect_hypothesis": {"processing_factor": None, "processing_assumption": None,
-                                 "waiting_factor": None, "waiting_assumption": None, "status": "hypothesis"}}
+                                 "waiting_factor": None, "waiting_assumption": None, "status": "hypothesis",
+                                 "processing_floor_min": None}}
 
-    # Политика
     if policy == "manual_only":
-        rec["policy_note"] = ("Политика manual_only: выполнение остаётся за человеком, технология — manual; активное время "
-                              "не сокращается. Допустимо только организационное изменение ожидания с отдельным обоснованием.")
+        rec["policy_note"] = ("Политика manual_only: этап выполняет человек, технология — manual, активное время не "
+                              "сокращается. Менять можно только ожидание — отдельной организационной гипотезой.")
     elif policy == "human_review":
-        rec["policy_note"] = ("Политика human_review: технология может только подготовить результат; финальное подтверждение "
-                              "выполняет человек (human_control).")
+        rec["policy_note"] = ("Политика human_review: технология только готовит результат, подтверждает его человек "
+                              "(см. human_control).")
     else:
         rec["policy_note"] = "Политика allow: автоматизация допустима, но не обязательна — предлагается только при существенном сигнале."
 
-    problem_parts = [f"{x['title']}: {x['evidence']}" for x in signals]
+    problem_parts = [f"{x['title']} — {x['evidence']}" for x in signals]
     if main_bottleneck and waiting_sig:
-        problem_parts.insert(0, f"Главное узкое место процесса: ожидание {ru(w)} мин — "
-                                f"{ru(f['cycle_share'])}% всего времени цикла ({ru(totals['c'])} мин)")
+        problem_parts.insert(0, f"Главное узкое место процесса — ожидание {ru(w)} мин, {ru(f['cycle_share'])}% "
+                                f"всего времени цикла ({ru(totals['c'])} мин)")
+    problem_text = ("; ".join(problem_parts) + ".") if problem_parts else ""
 
     if tech is not None:
         # ---------------- автоматизация / поддержка
-        t = _tech_text(tech, action, {"cue_note": cue_note, "err_high": bool(error_sig and error_sig["severity"] == "high")})
-        assist = policy == "human_review" or tech in ("ocr_llm_human_review", "llm_assistant", "classic_ml")
+        t = _tech_text(tech, action, {"cue_note": cue_note,
+                                      "err_high": bool(error_sig and error_sig["severity"] == "high"),
+                                      "err_text": pct_ru(f["err"]) if f["err"] is not None else ""})
+        assist = policy == "human_review" or tech in HUMAN_CHECK_TECH
         rec["kind"] = "assist" if assist else "automate"
         rec["technology"] = tech
-        rec["problem"] = "; ".join(problem_parts) + "."
-        policy_reason = {"allow": "политика allow допускает автоматизацию",
-                         "human_review": "политика human_review допускает технологию только с подтверждением человеком"}[policy]
-        rec["rationale"] = f"{t['fit']} Тип действия «{action_ru}», {policy_reason}."
+        rec["problem"] = problem_text
+        policy_clause = ("Политика allow это допускает." if policy == "allow"
+                         else "Политика human_review соблюдена: результат подтверждает человек.")
+        rec["rationale"] = f"{t['fit']} {policy_clause}"
         args = [f"Масштаб: {scale}."]
-        args.append(f"Тип действия «{action_ru}»: технология «{TECHNOLOGY_BY_ID[tech]['name']}» подходит, когда "
-                    f"{TECHNOLOGY_BY_ID[tech]['suitable_when'][0]}.")
-        if s.get("description"):
-            matched = [w_ for g in ("structured", "free_text", "scan", "no_api") for w_ in f["cues"].get(g, [])]
-            if matched or cue_note:
-                args.append(f"В описании этапа указано: «{_quote(s['description'])}»"
-                            + (f" — {cue_note}." if cue_note else f" (признаки: {', '.join(matched)})."))
+        when_idx = 1 if (tech == "ocr_llm_human_review" and "scan" not in f["cues"]) else 0
+        args.append(f"Технология «{TECHNOLOGY_BY_ID[tech]['name']}» подходит для типа «{action_ru}», когда "
+                    f"{TECHNOLOGY_BY_ID[tech]['suitable_when'][when_idx]}.")
+        relevant = [w_ for g in CUE_GROUPS_BY_TECHNOLOGY.get(tech, ()) for w_ in f["cues"].get(g, [])]
+        if s.get("description") and (relevant or cue_note):
+            args.append(f"Описание этапа: «{_quote(s['description'])}» — "
+                        + (f"{cue_note}. " if cue_note else f"{'ключевые слова' if len(relevant) > 1 else 'ключевое слово'} "
+                                                             f"{', '.join('«' + x + '»' for x in relevant)} "
+                                                             f"{'согласуются' if len(relevant) > 1 else 'согласуется'} с выбором. ")
+                        + "Это слабый признак: основа выбора — тип действия и цифры этапа.")
         if error_sig:
             args.append(f"Доля ошибок {pct_ru(f['err'])} (порог {pct_ru(D(st['error_rate_medium']))}): {t['error_how']}. "
                         "Ошибки — диагностический признак и в расчёт трудозатрат не входят.")
@@ -469,131 +575,214 @@ def _recommend(f, signals, material, st, totals, process, main_bottleneck):
             args.append(f"Этап занимает {ru(f['active_share'])}% активного времени процесса — изменение заметно для процесса в целом.")
         rec["arguments"] = args
         rec["alternatives_rejected"] = t["alternatives"]
-        rec["limitations"] = t["limitations"]
+        rec["limitations"] = list(t["limitations"])
         rec["risks"] = t["risks"]
         if assist:
             rec["human_control"] = _human_control(tech, s, next_name)
-        factor = D(str(DEFAULT_PROCESSING_FACTORS[(action, tech)]))
         new_p = CTX.multiply(p, factor)
+        saved_h = CTX.divide(CTX.multiply(volume, CTX.subtract(p, new_p)), SIXTY)
+        if saved_h < SMALL_EFFECT_HOURS_MULTIPLIER * min_h:
+            rec["limitations"].append(
+                f"Эффект невелик: по гипотезе {ru(saved_h)} ч/мес ({ru(CTX.multiply(saved_h, totals['rate']))} ₽/мес "
+                f"валовой экономии) — меньше {ru(SMALL_EFFECT_HOURS_MULTIPLIER * min_h)} ч/мес. Внедрять имеет смысл "
+                "штатными средствами или вместе с соседними изменениями, а не отдельным проектом.")
+        basis = FACTOR_BASIS[(action, tech)]
+        floor_note = ""
+        if floor is not None:
+            floor_note = (f" Множитель поднят с ×{ru(D(str(DEFAULT_PROCESSING_FACTORS[(action, tech)])))} до ×{ru(factor)}: "
+                          f"проверка человеком не короче {ru(floor)} мин (порог min_human_check_min).")
         rec["effect_hypothesis"]["processing_factor"] = float(factor)
+        rec["effect_hypothesis"]["processing_floor_min"] = out(floor) if floor is not None else None
         rec["effect_hypothesis"]["processing_assumption"] = _clip(
-            f"Гипотеза: активное время {ru(p)} → {ru(new_p)} мин (×{ru(factor)}), потому что {t['mechanism']}. "
-            "Множитель — стартовое допущение правил, не измеренный эффект; подтверждается пилотом с замером времени.")
+            f"Гипотеза: активное время {ru(p)} → {ru(new_p)} мин (×{ru(factor)}). Основание: {basis}.{floor_note} "
+            + FACTOR_NOTE)
     elif policy == "manual_only":
         # ---------------- ручной этап по политике
         rec["technology"] = "manual"
-        would = _choose_technology(action, "allow", f["cues"])[0] if action != "approval" else None
+        would = _choose_technology(action, "allow", f["cues"], None, st)[0] if action != "approval" else None
         if would:
             rec["alternatives_rejected"].append({"technology": would,
-                                                 "reason": f"Запрещено политикой manual_only: выполнение этапа «{action_ru}» остаётся за человеком."})
+                                                 "reason": f"Запрещено политикой manual_only: этап «{action_ru}» выполняет человек."})
         rec["alternatives_rejected"].append({"technology": "llm_assistant",
-                                             "reason": "Любая автоматизация выполнения, включая подсказки модели, исключена политикой manual_only."})
-        if waiting_sig or error_sig:
-            rec["kind"] = "organizational"
-        else:
-            rec["kind"] = "keep"
-        rec["problem"] = ("; ".join(problem_parts) + ".") if problem_parts else "Существенных сигналов нет."
+                                             "reason": "Подсказки модели при выполнении этапа — тоже автоматизация выполнения; политика manual_only её исключает."})
+        rec["kind"] = "organizational" if (waiting_sig or error_sig) else "keep"
+        rec["problem"] = problem_text or "Существенных сигналов нет."
         rec["arguments"] = [f"Масштаб: {scale}.", "Проверки порогов: " + "; ".join(checks) + "."]
         rec["limitations"] = ["Активное время ручного этапа в модели не меняется; оптимизация самого ручного действия "
                               "(чек-листы, обучение) не оценивается."]
     elif f["automated"] and not waiting_sig and not error_sig:
+        # ---------------- уже автоматизировано или работы нет
         rec["technology"] = "none"
-        rec["problem"] = "Существенных проблем нет: этап уже автоматизирован или почти не требует работы."
+        if p == 0 and w == 0:
+            rec["problem"] = ("У этапа нулевые времена (0 мин работы и 0 мин ожидания) — оптимизировать нечего. "
+                              "Если это пропуск в данных, заполните фактические значения.")
+        elif f["automated_reason"] == "role":
+            rec["problem"] = (f"Проблем нет: этап выполняет «{role}», {ru(p)} мин на экземпляр, ожидание {ru(w)} мин, "
+                              f"доля ошибок {pct_ru(f['err']) if f['err'] is not None else 'не указана'}.")
+        else:
+            rec["problem"] = f"Проблем нет: ручной работы почти нет — {ru(p)} мин на экземпляр, {ru(hours)} ч/мес."
         rec["arguments"] = ["Проверки порогов: " + "; ".join(checks) + "."]
+        if f["automated_reason"] == "role" and hours >= min_h:
+            rec["arguments"].append(f"Минуты роли «{role}» — машинное время: в учебном калькуляторе они дают {ru(hours)} ч/мес "
+                                    "условных трудозатрат, но это не работа сотрудников, и новая технология их не сократит.")
         rec["alternatives_rejected"] = [{"technology": "rules_api",
-                                         "reason": "Дополнительная автоматизация не даст эффекта: этап уже выполняется без заметной ручной работы."},
+                                         "reason": "Дополнительная автоматизация не даст эффекта: ручной работы на этапе нет."},
                                         {"technology": "llm_assistant",
-                                         "reason": "Добавление языковой модели к работающему детерминированному этапу усложнит его без пользы."}]
-        rec["limitations"] = ["Пороговая модель видит только поля процесса; качество существующей автоматизации "
-                              "(сбои, ручные обходы) нужно подтверждать мониторингом."]
+                                         "reason": "Языковая модель на работающем детерминированном этапе усложнит его без пользы."}]
+        rec["limitations"] = (["Модель видит только поля процесса; сбои и ручные обходы существующей автоматизации "
+                               "подтверждаются мониторингом."] if f["automated_reason"] == "role" else
+                              ["Модель видит только поля процесса; если время этапа занижено в данных, вывод нужно пересмотреть."])
     else:
         # ---------------- нет оснований для технологии: keep или организационные меры
         rec["technology"] = "none" if f["automated"] else "manual"
-        if waiting_sig or error_sig:
-            rec["kind"] = "organizational"
-        else:
-            rec["kind"] = "keep"
-        rec["problem"] = ("; ".join(problem_parts) + ".") if problem_parts else "Существенных сигналов нет."
+        rec["kind"] = "organizational" if (waiting_sig or error_sig) else "keep"
+        rec["problem"] = problem_text or "Существенных сигналов нет."
         rec["arguments"] = [f"Масштаб: {scale}.", "Проверки порогов: " + "; ".join(checks) + "."]
         if action == "approval":
             rec["alternatives_rejected"].append({"technology": "rules_api",
                                                  "reason": "Автоутверждение не предлагается: за решение отвечает уполномоченное лицо."})
         elif action == "other":
             rec["alternatives_rejected"].append({"technology": "rules_api",
-                                                 "reason": "Тип действия «Прочее»: недостаточно признаков для обоснованного выбора технологии."})
+                                                 "reason": "Тип действия «Прочее» не говорит, из чего состоит работа; без этого выбор технологии был бы угадыванием."})
+            if f["cues"] and s.get("description"):
+                found = sorted({x for v in f["cues"].values() for x in v})
+                rec["arguments"].append(f"В описании есть слабые признаки ({', '.join('«' + x + '»' for x in found)}), но для "
+                                        "типа «Прочее» их недостаточно: этап стоит разложить на операции, после чего "
+                                        "выбор технологии можно повторить.")
         elif f["automated"]:
             rec["alternatives_rejected"].append({"technology": "rules_api",
-                                                 "reason": "Этап уже выполняется без заметной ручной работы; новая технология не нужна."})
+                                                 "reason": "Этап уже выполняет сервис; новая технология не нужна — нужна доработка существующей."})
+        elif rejected is not None:
+            rec["alternatives_rejected"].append(rejected)
+        elif dropped is not None:
+            rec["alternatives_rejected"].append(dropped)
         else:
-            would = _choose_technology(action, policy, f["cues"])[0]
-            reason = (f"Трудозатраты этапа {ru(hours)} ч/мес и {ru(p)} мин на экземпляр не превышают порогов существенности "
-                      f"({ru(st['min_monthly_hours'])} ч/мес и {ru(st['min_processing_min'])} мин) — затраты на внедрение не окупятся."
-                      if not material else "Сигналов по объёму работы нет — оснований для автоматизации недостаточно.")
+            would = _choose_technology(action, policy, f["cues"], None, st)[0]
+            if not material:
+                fac = DEFAULT_PROCESSING_FACTORS.get((action, would))
+                pot = (CTX.divide(CTX.multiply(volume, CTX.multiply(p, CTX.subtract(D(1), D(str(fac))))), SIXTY)
+                       if fac is not None else None)
+                if hours < min_h:
+                    reason = f"Трудозатраты этапа {ru(hours)} ч/мес < порога {ru(min_h)} ч/мес"
+                    if pot is not None:
+                        reason += f": даже при множителе ×{ru(D(str(fac)))} экономия составила бы {ru(pot)} ч/мес"
+                    reason += " — отдельное изменение не оправдано."
+                else:
+                    reason = (f"Операция короткая ({ru(p)} мин < порога {ru(st['min_processing_min'])} мин), а {ru(hours)} ч/мес "
+                              f"< порога крупного этапа {ru(st['high_monthly_hours'])} ч/мес: отдельным кандидатом этап не "
+                              "считается.")
+                    if pot is not None:
+                        reason += (f" Потенциал (до {ru(pot)} ч/мес при ×{ru(D(str(fac)))}) стоит учесть, если будут "
+                                   "автоматизироваться соседние этапы.")
+            else:
+                reason = "Сигналов по объёму работы нет — оснований для автоматизации недостаточно."
             rec["alternatives_rejected"].append({"technology": would or "rules_api", "reason": reason})
         if not any(a["technology"] == "llm_assistant" for a in rec["alternatives_rejected"]):
-            rec["alternatives_rejected"].append({"technology": "llm_assistant",
-                                                 "reason": "Применение языковой модели без существенного сигнала — технология ради технологии."})
-        rec["limitations"] = ["Пороговая модель видит только поля процесса; проблемы вне данных (качество, удовлетворённость) не оцениваются."]
+            rec["alternatives_rejected"].append({"technology": "llm_assistant", "reason": (
+                "Сигналы этапа — очередь или ошибки, а не объём текстовой работы: языковая модель их не устраняет."
+                if signals else "Языковая модель без существенного сигнала — технология ради технологии.")})
+        rec["limitations"] = ["Модель видит только поля процесса; проблемы вне данных (качество результата, "
+                              "удовлетворённость клиентов) не оцениваются."]
 
     # ---------------- ожидание: только при сигнале, отдельным допущением
     if waiting_sig:
-        wf = D(str(WAITING_FACTOR_AUTOMATED if rec["kind"] in ("automate", "assist") else WAITING_FACTOR_MANUAL))
+        tech_kind = rec["kind"] in ("automate", "assist")
+        auto_kind = rec["kind"] == "automate"
+        wf = D(str(WAITING_FACTOR_AUTOMATED if auto_kind else WAITING_FACTOR_MANUAL))
         new_w = CTX.multiply(w, wf)
-        measures = _waiting_measures(s, action)
-        if rec["kind"] in ("automate", "assist"):
-            reason = ("автоматическая маршрутизация и постановка в очередь без ручной передачи, уведомление исполнителя о "
-                      "поступлении и SLA на взятие в работу")
-        else:
-            reason = ", ".join(measures)
+        measures = _waiting_measures(f, action)
+        basis = (WAITING_BASIS_AUTOMATED if auto_kind else
+                 WAITING_BASIS_SERVICE if f["automated_reason"] == "role" else WAITING_BASIS_MANUAL)
         rec["effect_hypothesis"]["waiting_factor"] = float(wf)
         rec["effect_hypothesis"]["waiting_assumption"] = _clip(
-            f"Гипотеза: ожидание {ru(w)} → {ru(new_w)} мин (×{ru(wf)}) за счёт организационных мер: {reason}. "
-            "Это изменение очереди, а не автоматизация выполнения этапа; оно не следует из сокращения активной работы "
-            "и подтверждается отдельным замером времени в очереди до и после.")
-        org_text = (f"Ожидание {ru(w)} мин"
-                    + (f" {_times(f['ratio'])} больше активной работы ({ru(p)} мин)" if f["ratio"] is not None
-                       else " при отсутствии активной работы")
-                    + (f" и составляет {ru(f['waiting_share'])}% всего ожидания процесса" if f["waiting_share"] is not None else "")
-                    + f": задержка связана с очередью к исполнителю «{role}», а не с трудоёмкостью этапа.")
+            f"Гипотеза: ожидание {ru(w)} → {ru(new_w)} мин (×{ru(wf)}). Основание: "
+            f"{basis}. Это изменение очереди, а не "
+            "автоматизация выполнения этапа; оно не следует из сокращения активной работы и подтверждается "
+            "отдельным замером времени в очереди до и после.")
+        if f["ratio"] is not None and f["ratio"] >= D(st["high_wait_to_work_ratio"]):
+            relation = f" {_times(f['ratio'])} больше активной работы ({ru(p)} мин)"
+            cause = "соотношение указывает на очередь к исполнителю, а не на трудоёмкость этапа; причину подтверждает замер"
+        elif f["ratio"] is not None:
+            relation = f" при {ru(p)} мин работы"
+            cause = ("это крупнейший вклад в ожидание процесса; причину (очередь, пакетная обработка, ожидание данных) "
+                     "нужно установить замером")
+        else:
+            relation = " при нулевой активной работе"
+            cause = "это чистый простой между этапами"
+        if f["automated_reason"] == "role":
+            cause = "у сервиса это обычно пакетное расписание запуска или очередь интеграции"
+        org_text = (f"Ожидание {ru(w)} мин{relation} и составляет {ru(f['waiting_share'])}% ожидания процесса: {cause}.")
         if rec["kind"] == "organizational":
-            base = (f"Рекомендация организационная, не автоматизация этапа: {', '.join(measures)}. ")
+            base = f"Организационные меры, а не автоматизация этапа: {', '.join(measures)}. "
             if action == "approval":
-                base += "Согласование остаётся за ответственным лицом; автоутверждение не предлагается. "
+                base += "Решение остаётся за ответственным лицом; автоутверждение не предлагается. "
             rec["rationale"] = base + org_text
-            rec["risks"] = [{"title": "Формальный SLA без изменения загрузки исполнителя", "level": "medium",
-                             "mitigation": "Замер очереди до и после, эскалация просрочек руководителю, пересмотр распределения нагрузки."},
-                            {"title": "Снижение качества решения из-за давления сроков", "level": "medium" if action in ("approval", "expert_judgment") else "low",
-                             "mitigation": "SLA на взятие в работу, а не на само решение; право исполнителя запросить продление с обоснованием."}]
+            if f["automated_reason"] == "role":
+                rec["risks"] = [{"title": "Нагрузка на смежные системы при обработке по событию", "level": "medium",
+                                 "mitigation": "Нагрузочный тест и ограничение частоты вызовов; сохранение пакетного режима как резервного."}]
+            else:
+                rec["risks"] = [{"title": "Формальный SLA без изменения загрузки исполнителя", "level": "medium",
+                                 "mitigation": "Замер очереди до и после, эскалация просрочек руководителю, пересмотр распределения нагрузки."},
+                                {"title": "Снижение качества решения из-за давления сроков",
+                                 "level": "medium" if action in ("approval", "expert_judgment") else "low",
+                                 "mitigation": "SLA на взятие в работу, а не на само решение; право исполнителя запросить продление с обоснованием."}]
         else:
             rec["arguments"].append(org_text + " Сокращение ожидания оформлено отдельным допущением.")
     if error_sig and rec["kind"] == "organizational":
-        err_text = (f"Доля ошибок {pct_ru(f['err'])} ≥ порога: разбор причин ошибок, чек-лист этапа и выборочный "
-                    "контроль «четырёх глаз»; автоматизация не предлагается"
-                    + (" (политика manual_only)." if policy == "manual_only" else
-                       " (трудозатраты ниже порога существенности)." if not material else "."))
+        if f["automated_reason"] == "role":
+            err_text = (f"Доля ошибок {pct_ru(f['err'])} ≥ порога у автоматического этапа — это дефект существующей "
+                        "автоматизации: разбор отклонённых случаев, корректировка правил или настроек, контрольная "
+                        "выборка результатов. Новая технология не нужна.")
+            risk = {"title": "Ошибки автоматики уходят на следующие этапы", "level": error_sig["severity"],
+                    "mitigation": "Классификация ошибок по причинам, регрессионные тесты после корректировки, мониторинг доли ошибок."}
+        else:
+            if policy == "manual_only":
+                why = "политика manual_only"
+            elif not material:
+                why = "трудозатраты ниже порога существенности"
+            elif rejected is not None:
+                why = "модель отклонена — см. альтернативы"
+            elif dropped is not None:
+                why = "после проверки человеком экономии не остаётся"
+            elif action == "other":
+                why = "тип «Прочее» — сначала нужна декомпозиция этапа"
+            elif action == "approval":
+                why = "решение остаётся за ответственным лицом"
+            else:
+                why = "для типа действия нет обоснованной технологии"
+            err_text = (f"Доля ошибок {pct_ru(f['err'])} ≥ порога: разбор причин ошибок, чек-лист этапа и выборочный "
+                        f"контроль «четырёх глаз»; автоматизация не предлагается ({why}).")
+            risk = {"title": "Повторение ошибок без изменения порядка работы", "level": error_sig["severity"],
+                    "mitigation": "Классификация ошибок по причинам, чек-лист, выборочная повторная проверка."}
         rec["rationale"] = (rec["rationale"] + " " + err_text).strip()
-        rec["risks"] = rec["risks"] + [{"title": "Повторение ошибок без изменения порядка работы", "level": error_sig["severity"],
-                                         "mitigation": "Классификация ошибок по причинам, чек-лист, выборочная повторная проверка."}]
+        rec["risks"] = rec["risks"] + [risk]
 
     if rec["kind"] == "keep" and signals:
         if policy == "manual_only":
-            why = "политика manual_only запрещает автоматизацию выполнения этапа, а сигнала по ожиданию или ошибкам нет"
+            why = "политика manual_only запрещает автоматизацию выполнения, а сигнала по ожиданию или ошибкам нет"
         elif action == "approval":
             why = "для согласования автоутверждение не предлагается, а сигнала по ожиданию или ошибкам нет"
         elif action == "other":
             why = "тип действия «Прочее» не даёт оснований для выбора технологии"
+        elif rejected is not None:
+            why = rejected["reason"][0].lower() + rejected["reason"][1:].rstrip(".")
+        elif dropped is not None:
+            why = "после проверки человеком экономии не остаётся"
         else:
             why = "оснований для конкретной технологии недостаточно"
-        rec["rationale"] = (f"Сигнал зафиксирован ({'; '.join(x['evidence'] for x in signals)}), но изменения не предлагаются: "
-                            f"{why}. Этап стоит разобрать с владельцем процесса вручную.")
+        rec["rationale"] = (f"Сигнал есть ({'; '.join(x['evidence'] for x in signals)}), но изменения не предлагаются: "
+                            f"{why}. Этап стоит разобрать с владельцем процесса.")
         rec["risks"] = [{"title": "Трудоёмкий этап остаётся без изменений", "level": "medium",
                          "mitigation": "Разбор этапа с владельцем процесса: декомпозиция действия, стандартизация, обучение."}]
+    elif rec["kind"] == "keep" and p == 0 and w == 0:
+        rec["rationale"] = "Изменения не требуются: у этапа нулевые времена, ни один порог не может быть превышен."
+        rec["risks"] = [{"title": "Нули — пропуск в данных, а не реальное время", "level": "medium",
+                         "mitigation": "Сверить время этапа с регламентом или замером и повторить анализ."}]
     elif rec["kind"] == "keep":
         why = "; ".join(_why_no_signal(f, st))
-        if policy == "manual_only":
-            rec["rationale"] = f"Изменения не требуются: этап остаётся ручным по политике manual_only, и сигналов нет — {why}."
-        else:
-            rec["rationale"] = f"Изменения не требуются: {why}."
+        prefix = "Изменения не требуются (этап остаётся ручным по политике manual_only): " if policy == "manual_only" \
+            else "Изменения не требуются: "
+        rec["rationale"] = prefix + why + "."
         rec["risks"] = [{"title": "Проблема вне данных процесса останется незамеченной", "level": "low",
                          "mitigation": "Периодический пересмотр по фактическим замерам времени и ошибок."}]
     if rec["kind"] == "organizational" and not rec["rationale"]:
@@ -603,7 +792,7 @@ def _recommend(f, signals, material, st, totals, process, main_bottleneck):
     eh = rec["effect_hypothesis"]
     new_p = CTX.multiply(p, D(str(eh["processing_factor"]))) if eh["processing_factor"] is not None else p
     new_w = CTX.multiply(w, D(str(eh["waiting_factor"]))) if eh["waiting_factor"] is not None else w
-    saved_h = CTX.divide(CTX.multiply(totals["volume"], CTX.subtract(p, new_p)), SIXTY)
+    saved_h = CTX.divide(CTX.multiply(volume, CTX.subtract(p, new_p)), SIXTY)
     eh["processing_min_after"] = out(new_p)
     eh["waiting_min_after"] = out(new_w)
     eh["monthly_labor_hours_saved"] = out(saved_h)
@@ -632,7 +821,7 @@ def analyze(process, settings):
     facts, totals = _facts(process, settings)
     evaluated = []
     for f in facts:
-        signals, material = _signals(f, settings)
+        signals, material = _signals(f, settings, totals)
         signals.sort(key=lambda x: SEVERITY_ORDER[x["severity"]])
         evaluated.append((f, signals, material))
 
@@ -653,6 +842,7 @@ def analyze(process, settings):
                 "error_rate_display": pct_ru(f["err"]) if f["err"] is not None else "нет данных",
                 "active_share_pct": out(f["active_share"], 2) if f["active_share"] is not None else None,
                 "waiting_share_pct": out(f["waiting_share"], 2) if f["waiting_share"] is not None else None,
+                "cycle_share_pct": out(f["cycle_share"], 2) if f["cycle_share"] is not None else None,
                 "wait_to_work_ratio": out(f["ratio"], 2) if f["ratio"] is not None else None,
                 "monthly_labor_hours": out(f["hours"], 2), "monthly_labor_cost_rub": out(f["cost"], 2),
                 "already_automated": f["automated"],
@@ -689,34 +879,80 @@ def analyze(process, settings):
     }
 
 
+def _observations(steps_out, facts, totals, st):
+    """Наблюдения уровня процесса: структура цикла, распределённое ожидание, ограничения политик."""
+    obs = []
+    n = totals["n"]
+    if totals["c"] > 0 and totals["w"] > 0:
+        wshare = CTX.multiply(CTX.divide(totals["w"], totals["c"]), HUNDRED)
+        has_wait = any(sg["code"] == "waiting_bottleneck" for x in steps_out for sg in x["signals"])
+        top = max(facts, key=lambda f: (f["w"], -f["index"]))
+        material_wait = totals["w"] >= D(st["min_waiting_min"])
+        if (wshare >= 50 and not has_wait and n > 1 and material_wait
+                and top["waiting_share"] < D(st["min_waiting_share_pct"])):
+            obs.append(f"Ожидание — {ru(wshare)}% цикла ({ru(totals['w'])} из {ru(totals['c'])} мин), но распределено по "
+                       f"этапам: наибольший вклад одного этапа {ru(top['waiting_share'])}% («{top['step']['name']}») < "
+                       f"минимального вклада {ru(st['min_waiting_share_pct'])}%. Выраженного узкого места нет; потери, "
+                       "вероятно, на передачах между этапами — это вопрос маршрута процесса (вне базового To-Be без "
+                       "изменения графа), а не мер по отдельному этапу.")
+        elif wshare >= 50 and material_wait and has_wait:
+            obs.append(f"Ожидание — {ru(wshare)}% цикла ({ru(totals['w'])} из {ru(totals['c'])} мин): на срок исполнения "
+                       "сильнее влияют меры по очереди, чем сокращение активной работы.")
+    manual = sum(1 for f in facts if f["step"]["automation_policy"] == "manual_only")
+    if manual == n and n > 1:
+        obs.append(f"Все {n} этапов — manual_only: технологии выполнения не применимы по политике, возможны только "
+                   "организационные меры по очереди и качеству.")
+    return obs
+
+
 def _verdict(process, steps_out, facts, totals, st, effect):
     n = len(steps_out)
     flagged = [x for x in steps_out if x["signals"]]
-    automated = sum(1 for f in facts if f["automated"])
+    automated = sum(1 for f in facts if f["automated_reason"] == "role")
     known_err = [(f["err"], f["step"]) for f in facts if f["err"] is not None]
     if known_err:
         max_err, max_step = max(known_err, key=lambda x: x[0])
-        err_text = f"максимальная доля ошибок {pct_ru(max_err)} (этап «{max_step['name']}») ниже порога {pct_ru(D(st['error_rate_medium']))}"
+        err_text = (f"Максимальная доля ошибок {pct_ru(max_err)} (этап «{max_step['name']}») ниже порога "
+                    f"{pct_ru(D(st['error_rate_medium']))}.")
     else:
-        err_text = "доля ошибок не указана ни для одного этапа (нет данных)"
+        err_text = "Доля ошибок не указана ни для одного этапа (нет данных — сигнал не оценивается)."
     hours_total = CTX.divide(CTX.multiply(totals["volume"], totals["p"]), SIXTY)
+    observations = _observations(steps_out, facts, totals, st)
     if not flagged:
-        max_w = max(facts, key=lambda f: f["w"])
-        max_p = max(facts, key=lambda f: f["p"])
-        reasons = [
-            f"Суммарное активное время {ru(totals['p'])} мин на экземпляр ({ru(hours_total)} ч/мес); самый трудоёмкий этап "
-            f"«{max_p['step']['name']}» — {ru(max_p['p'])} мин, порог существенности {ru(st['min_processing_min'])} мин "
-            f"и {ru(st['min_monthly_hours'])} ч/мес.",
-            f"Наибольшее ожидание {ru(max_w['w'])} мин (этап «{max_w['step']['name']}») ниже порога узкого места {ru(st['min_waiting_min'])} мин."
-            if max_w["w"] < D(st["min_waiting_min"]) else
-            f"Наибольшее ожидание {ru(max_w['w'])} мин (этап «{max_w['step']['name']}») не превышает порогов доли ожидания и отношения ожидание/работа.",
-            err_text[0].upper() + err_text[1:] + ".",
-            f"Уже автоматизировано этапов: {automated} из {n}.",
-        ]
+        auto_text = ("все этапы выполняет сервис" if automated == n else
+                     f"{automated} {_of_steps(n)} уже выполняет сервис" if automated else "автоматизированных этапов нет")
+        if totals["p"] == 0 and totals["w"] == 0:
+            summary = (f"У всех {n} этапов нулевые времена: оптимизировать нечего, доли и проценты не определены. "
+                       "Если нули — пропуск в данных, заполните фактические времена и повторите анализ.")
+            reasons = ["Активное время 0 мин и ожидание 0 мин на экземпляр — ни один порог не может быть превышен.",
+                       err_text]
+        else:
+            summary = (f"Процесс уже эффективен: {ru(totals['p'])} мин работы и {ru(totals['w'])} мин ожидания на экземпляр, "
+                       f"{auto_text}, ни один этап не превышает порогов. Технология без сигнала была бы оптимизацией "
+                       "ради оптимизации, поэтому предлагаемый To-Be совпадает с As-Is.")
+            max_w = max(facts, key=lambda f: (f["w"], -f["index"]))
+            human = [f for f in facts if f["automated_reason"] != "role"]
+            reasons = []
+            if human:
+                max_p = max(human, key=lambda f: (f["p"], -f["index"]))
+                reasons.append(f"Самый трудоёмкий этап с участием человека — «{max_p['step']['name']}» "
+                               f"({ru(max_p['p'])} мин, {ru(max_p['hours'])} ч/мес): {_why_no_signal(max_p, st)[0]}.")
+            if automated:
+                svc_h = calc.dsum(f["hours"] for f in facts if f["automated_reason"] == "role")
+                reasons.append(f"Этапы сервиса дают {ru(svc_h)} из {ru(hours_total)} ч/мес условных трудозатрат: это машинное "
+                               "время, а не работа сотрудников, новая технология его не сократит.")
+            if max_w["w"] < D(st["min_waiting_min"]):
+                reasons.append(f"Наибольшее ожидание {ru(max_w['w'])} мин (этап «{max_w['step']['name']}») ниже порога "
+                               f"узкого места {ru(st['min_waiting_min'])} мин.")
+            else:
+                reasons.append(f"Наибольшее ожидание {ru(max_w['w'])} мин (этап «{max_w['step']['name']}») не проходит "
+                               "по вкладу в ожидание процесса и отношению ожидание/работа.")
+            reasons.append(err_text)
+        reasons.append(f"Уже автоматизировано этапов: {automated} из {n}.")
+        reasons.extend(observations)
         return {"status": "no_changes_needed", "title": "Изменения не требуются",
-                "summary": ("Ни один этап не превышает порогов существенности: процесс уже эффективен, и предлагать "
-                            "автоматизацию ради автоматизации было бы неверно. " + " ".join(reasons[:2])),
-                "reasons": reasons, "flagged_steps": [], "main_bottleneck_step_id": None}
+                "summary": summary, "reasons": reasons, "observations": observations,
+                "flagged_steps": [], "main_bottleneck_step_id": None}
 
     kinds = {}
     for x in flagged:
@@ -727,26 +963,39 @@ def _verdict(process, steps_out, facts, totals, st, effect):
         r = x["recommendation"]
         tech = TECHNOLOGY_BY_ID[r["technology"]]["name"]
         sig = ", ".join(sg["title"].lower() for sg in x["signals"])
-        kind_ru = {"automate": "автоматизация", "assist": "поддержка технологией с проверкой человеком",
+        kind_ru = {"automate": "автоматизация", "assist": "технология с проверкой человеком",
                    "organizational": "организационные меры", "keep": "без изменений"}[r["kind"]]
         reasons.append(f"«{x['name']}» ({x['step_id']}): {sig} → {kind_ru}"
                        + (f" ({tech})" if r["kind"] in ("automate", "assist") else "") + ".")
-    parts = [f"Сигналы найдены у {len(flagged)} из {n} этапов."]
+    reasons.extend(observations)
+    parts = [f"Сигналы найдены у {len(flagged)} {_of_steps(n)}."]
     if main is not None:
-        parts.append(f"Главное узкое место по времени цикла — «{main['name']}»: ожидание {ru(D(str(main['facts']['waiting_min'])))} мин "
-                     f"({ru(D(str(main['facts']['waiting_share_pct'])))}% всего ожидания); рекомендация по нему — "
-                     + ("организационная." if main["recommendation"]["kind"] == "organizational" else "технология с отдельным допущением по ожиданию."))
+        parts.append(f"Главное узкое место — ожидание на этапе «{main['name']}»: {ru(D(str(main['facts']['waiting_min'])))} мин, "
+                     f"{ru(D(str(main['facts']['waiting_share_pct'])))}% всего ожидания; мера — "
+                     + ("организационная." if main["recommendation"]["kind"] == "organizational"
+                        else "технология плюс отдельное допущение по очереди."))
     auto = sorted(kinds.get("automate", []) + kinds.get("assist", []), key=lambda x: x["index"])
     if auto:
-        parts.append("Кандидаты на технологии: " + ", ".join(f"«{x['name']}»" for x in auto) + ".")
-    d = effect["delta"]
-    if d["active_reduction_percent"] is not None:
-        parts.append(f"Гипотеза эффекта предлагаемого сценария: активное время {ru(D(str(effect_as(effect, 'active'))))} → "
-                     f"{ru(D(str(effect['to_be']['active_minutes'])))} мин (−{ru(D(str(d['active_reduction_percent'])))}%), "
-                     f"условная валовая экономия {ru(D(str(d['gross_labor_saving_rub_per_month'])))} ₽/мес — до подтверждения пилотом.")
+        names = [f"«{x['name']}»" for x in auto]
+        shown = ", ".join(names[:6]) + (f" и ещё {len(names) - 6}" if len(names) > 6 else "")
+        parts.append(f"Технологии предложены для {_of_steps(len(names))[3:]}: {shown}.")
+    d, asis, tobe = effect["delta"], effect["as_is"], effect["to_be"]
+    if d["active_reduction_percent"] is not None and D(str(d["active_saved_per_case_min"])) > 0:
+        parts.append(f"Гипотеза предлагаемого сценария: активное время {ru(D(str(asis['active_minutes'])))} → "
+                     f"{ru(D(str(tobe['active_minutes'])))} мин (−{ru(D(str(d['active_reduction_percent'])))}%), цикл "
+                     f"{ru(D(str(asis['cycle_minutes'])))} → {ru(D(str(tobe['cycle_minutes'])))} мин, условная валовая "
+                     f"экономия {ru(D(str(d['gross_labor_saving_rub_per_month'])))} ₽/мес до затрат на внедрение; "
+                     "множители — стартовые допущения до пилота.")
+    elif d["cycle_reduction_percent"] is not None and D(str(d["cycle_saved_per_case_min"])) > 0:
+        parts.append(f"Активное время не меняется — все меры организационные, экономии трудозатрат нет. Гипотеза по "
+                     f"очереди: цикл {ru(D(str(asis['cycle_minutes'])))} → {ru(D(str(tobe['cycle_minutes'])))} мин "
+                     f"(−{ru(D(str(d['cycle_reduction_percent'])))}%) до подтверждения замером.")
+    else:
+        parts.append("Предлагаемый сценарий не меняет времена: найденные сигналы (ошибки, крупные ручные этапы) "
+                     "требуют разбора причин с владельцем процесса, их эффект в минутах не оценивается.")
     return {"status": "improvements_suggested",
             "title": _verdict_title(kinds, len(flagged), n),
-            "summary": " ".join(parts), "reasons": reasons,
+            "summary": " ".join(parts), "reasons": reasons, "observations": observations,
             "flagged_steps": [x["step_id"] for x in flagged],
             "main_bottleneck_step_id": main["step_id"] if main else None}
 
@@ -760,7 +1009,7 @@ def _verdict_title(kinds, flagged, n):
     if org:
         parts.append(f"организационные меры — {org}")
     tail = f" ({', '.join(parts)})" if parts else ""
-    return f"Предложены улучшения: сигналы у {flagged} из {n} этапов{tail}"
+    return f"Предложены улучшения: сигналы у {flagged} {_of_steps(n)}{tail}"
 
 
 def effect_as(effect, key):

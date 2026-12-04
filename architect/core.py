@@ -1,4 +1,4 @@
-"""Pure functions: input objects are never modified; no external model calls."""
+"""Прежний фасад (совместимость): чистые функции, входные объекты не меняются, внешних вызовов нет."""
 from copy import deepcopy
 import json
 import math
@@ -12,10 +12,11 @@ SCHEMAS = {name: Draft202012Validator(json.loads((DATA / name).read_text(encodin
 
 
 class InputError(ValueError):
-    pass
+    """Ошибка входных данных прежнего API (core.py, /api/evaluate)."""
 
 
 def finite(value, path="$"):
+    """Рекурсивно проверяет, что все числа конечны; иначе InputError с путём."""
     if isinstance(value, (int, float)) and not isinstance(value, bool):
         try:
             valid = math.isfinite(value)
@@ -32,6 +33,7 @@ def finite(value, path="$"):
 
 
 def validate_schema(value, name):
+    """Проверка по JSON Schema из data/; первая ошибка → InputError."""
     finite(value)
     errors = list(SCHEMAS[name].iter_errors(value))
     if errors:
@@ -46,20 +48,13 @@ def _raise_first(errors):
 
 
 def validate_process(process):
+    """Полная проверка процесса (схема, лимиты, линейность) через validation.py; первые ошибки → InputError."""
     from .validation import validate_process as _validate
     _raise_first(_validate(process)[0])
-    validate_schema(process, "process.schema.json")
-    steps = process["steps"]
-    ids = [step["step_id"] for step in steps]
-    if len(set(ids)) != len(ids):
-        raise InputError("step_id: идентификаторы этапов должны быть уникальны")
-    for i, step in enumerate(steps):
-        expected = [ids[i + 1]] if i + 1 < len(ids) else []
-        if step["next_steps"] != expected:
-            raise InputError(f"{ids[i]}.next_steps: ожидается {expected}; процесс должен быть линейным")
 
 
 def metrics(process, context=None):
+    """KPI процесса во float (прежний интерфейс); context может подменить объём и ставку."""
     validate_process(process)
     context = context or {}
     validate_schema({"scenario_id": "context", "process_id": process["process_id"],
@@ -81,48 +76,30 @@ def metrics(process, context=None):
 
 
 def apply_scenario(process, scenario):
+    """Новый процесс To-Be: копия As-Is с применёнными изменениями сценария; исходный не меняется.
+
+    Все правила (схема, process_id, повторы этапов, политики, обоснования) проверяет validation.py;
+    здесь только применение. Множитель всегда берётся от исходного As-Is.
+    """
     validate_process(process)
     from .validation import validate_scenario as _validate_scenario
     _raise_first(_validate_scenario(process, scenario)[0])
-    validate_schema(scenario, "to_be.schema.json")
-    if scenario["process_id"] != process["process_id"]:
-        raise InputError("process_id сценария не совпадает с исходным процессом")
     result = deepcopy(process)
     by_id = {s["step_id"]: s for s in result["steps"]}
-    seen = set()
     for override in scenario["step_overrides"]:
-        sid = override["step_id"]
-        if sid not in by_id or sid in seen:
-            raise InputError(f"step_id {sid}: неизвестный или повторяющийся этап")
-        seen.add(sid)
-        step = by_id[sid]
-        tech = override["technology"]
-        automated = tech not in ("manual", "none")
-        if step["automation_policy"] == "manual_only" and automated:
-            raise InputError(f"{sid}: manual_only запрещает автоматизацию выполнения")
-        if ((step["automation_policy"] == "human_review" and automated)
-                or tech == "ocr_llm_human_review") and not override.get("human_control", "").strip():
-            raise InputError(f"{sid}: требуется конкретный human_control")
-        if not override["rationale"].strip():
-            raise InputError(f"{sid}: требуется содержательное обоснование")
+        step = by_id[override["step_id"]]
         for kind in ("processing", "waiting"):
             key, factor = kind + "_min", kind + "_factor"
-            if key in override or factor in override:
-                if not override.get(kind + "_assumption", "").strip():
-                    raise InputError(f"{sid}: требуется объяснение {kind}_assumption")
-                try:
-                    value = override[key] if key in override else step[key] * override[factor]
-                except OverflowError as exc:
-                    raise InputError(f"{sid}: результат слишком велик") from exc
-                # Conservative MVP: no modelling manual work acceleration.
-                if kind == "processing" and step["automation_policy"] == "manual_only" and value < step[key]:
-                    raise InputError(f"{sid}: MVP сохраняет активное время manual_only; менять ожидание можно отдельно")
-                step[key] = value
+            if key in override:
+                step[key] = override[key]
+            elif factor in override:
+                step[key] = step[key] * override[factor]
     validate_process(result)
     return result
 
 
 def compare(process, scenario):
+    """As-Is против To-Be при общем comparison_context для обоих состояний."""
     to_be = apply_scenario(process, scenario)
     context = scenario.get("comparison_context", {})
     before, after = metrics(process, context), metrics(to_be, context)
@@ -158,6 +135,7 @@ CHOICES = {
 
 
 def analyze(process):
+    """Прежний упрощённый анализ по раскрытым порогам; численных эффектов не придумывает."""
     validate_process(process)
     baseline = metrics(process)
     recommendations, overrides = [], []

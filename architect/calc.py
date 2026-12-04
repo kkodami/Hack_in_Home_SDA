@@ -73,6 +73,7 @@ def pct_ru(fraction, places=2):
 
 
 def dsum(values):
+    """Сумма Decimal в контексте CTX (точность 60 знаков), без промежуточного округления."""
     total = ZERO
     for value in values:
         total = CTX.add(total, value)
@@ -92,16 +93,19 @@ def kpi(processing, waiting, volume, rate):
 
 
 def kpi_out(values):
+    """KPI в Decimal → JSON-числа, округлённые до 6 знаков."""
     return {key: out(values[key]) for key in KPI_KEYS}
 
 
 def reduction_percent(before, after):
+    """(before − after) / before × 100; при before = 0 показатель не определён → None."""
     if before == ZERO:
         return None
     return CTX.multiply(CTX.divide(CTX.subtract(before, after), before), HUNDRED)
 
 
 def resolve_context(process, scenario):
+    """Общие объём и ставка для ОБОИХ состояний → (действующие, исходные, список изменённых полей)."""
     original = {"monthly_volume": process["monthly_volume"], "hourly_cost_rub": process["hourly_cost_rub"]}
     ctx = (scenario or {}).get("comparison_context") or {}
     effective = {key: ctx.get(key, original[key]) for key in original}
@@ -132,10 +136,12 @@ def resolve_steps(process, scenario):
 
 
 def _sum_expr(values):
+    """Подстановка для Σ: «8 + 18 + 12»."""
     return " + ".join(plain(v) for v in values) if values else "0"
 
 
 def _formulas(state, values, steps_values, volume, rate):
+    """Пять формул KPI одного состояния (as_is / to_be) с подстановкой чисел — для раскрытия расчёта."""
     p_vals, w_vals = steps_values
     v, r = plain(D(volume)), plain(D(rate))
     a = plain(values["active_minutes"])

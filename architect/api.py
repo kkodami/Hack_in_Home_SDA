@@ -1,5 +1,6 @@
 """Приложение: middleware безопасности, прежние маршруты, /api/v1, раздача собранного фронта."""
 import json
+import logging
 import math
 import os
 import time
@@ -14,8 +15,14 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from . import __version__
 from .catalog import LIMITS, STATIC_DIR
+from .routes_ai import router as ai_router
+from .routes_extra import router as extra_router
+from .routes_restructure import router as restructure_router
 from .core import DATA, InputError, analyze, compare
-from .v1 import ApiError, router as v1_router
+from .v1 import ApiError, router as v1_router, structure_problem
+from .validation import make_error
+
+logger = logging.getLogger("architect")
 
 MAX_BODY_BYTES = LIMITS["max_body_bytes"]
 
@@ -33,7 +40,7 @@ BASE_HEADERS = (
     ("x-content-type-options", "nosniff"),
     ("x-frame-options", "DENY"),
     ("referrer-policy", "no-referrer"),
-    ("permissions-policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()"),
+    ("permissions-policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()"),
     ("cross-origin-opener-policy", "same-origin"),
     ("cross-origin-resource-policy", "same-origin"),
 )
@@ -80,12 +87,63 @@ limiter = RateLimiter(_env_int("RATE_LIMIT_PER_MINUTE", 120))
 
 
 def _error_body(code, message, hint=None):
-    return json.dumps({"ok": False, "errors": [{"code": code, "path": "$", "message": message, "hint": hint}]},
+    """Тело ошибки в едином формате API, уже в байтах (для ответов прямо из middleware)."""
+    return json.dumps({"ok": False, "errors": [make_error(code, "$", message, hint)]},
                       ensure_ascii=False, separators=(",", ":")).encode("utf-8")
 
 
-class SecurityMiddleware:
-    """Чистый ASGI: заголовки безопасности, лимит частоты для /api, лимит тела до разбора (включая chunked)."""
+INTERNAL_ERROR = ("internal", "Внутренняя ошибка сервера. Подробности не раскрываются.",
+                  "Проверьте входные данные; если ошибка повторяется — сообщите команде.")
+
+
+async def _send_json(send, status, body, extra=()):
+    headers = [(b"content-type", b"application/json; charset=utf-8"), (b"content-length", str(len(body)).encode())]
+    headers += [(k.encode(), v.encode()) for k, v in extra]
+    await send({"type": "http.response.start", "status": status, "headers": headers})
+    await send({"type": "http.response.body", "body": body})
+
+
+class SecurityHeadersMiddleware:
+    """Внешний слой: заголовки безопасности на КАЖДОМ ответе (включая CORS-preflight, 413/429 и 500).
+
+    Необработанное исключение превращается здесь в 500 единого формата без подробностей: иначе ответ
+    ушёл бы из ServerErrorMiddleware без заголовков безопасности, а соединение было бы сброшено.
+    """
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        path = scope.get("path", "")
+        csp = DOCS_CSP if path in DOCS_PATHS else APP_CSP
+        started = False
+
+        async def send_with_headers(message):
+            nonlocal started
+            if message["type"] == "http.response.start":
+                started = True
+                headers = MutableHeaders(scope=message)
+                for name, value in BASE_HEADERS:
+                    headers.setdefault(name, value)
+                headers.setdefault("content-security-policy", csp)
+                if path.startswith("/api/"):
+                    headers.setdefault("cache-control", "no-store")
+            await send(message)
+
+        try:
+            await self.app(scope, receive, send_with_headers)
+        except Exception:
+            logger.exception("Необработанная ошибка: %s %s", scope.get("method"), path)
+            if started:
+                raise
+            await _send_json(send_with_headers, 500, _error_body(*INTERNAL_ERROR))
+
+
+class RequestLimitsMiddleware:
+    """Лимит частоты для /api (по IP) и лимит тела до разбора — по Content-Length и по факту (chunked)."""
 
     def __init__(self, app, max_body=MAX_BODY_BYTES, rate_limiter=None):
         self.app, self.max_body = app, max_body
@@ -95,77 +153,69 @@ class SecurityMiddleware:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
-        path = scope.get("path", "")
-        csp = DOCS_CSP if path in DOCS_PATHS else APP_CSP
-
-        async def send_with_headers(message):
-            if message["type"] == "http.response.start":
-                headers = MutableHeaders(scope=message)
-                for name, value in BASE_HEADERS:
-                    headers.setdefault(name, value)
-                headers.setdefault("content-security-policy", csp)
-                if path.startswith("/api/"):
-                    headers.setdefault("cache-control", "no-store")
-            await send(message)
-
-        async def reply(status, body, extra=()):
-            headers = [(b"content-type", b"application/json; charset=utf-8"),
-                       (b"content-length", str(len(body)).encode())]
-            headers += [(k.encode(), v.encode()) for k, v in extra]
-            await send_with_headers({"type": "http.response.start", "status": status, "headers": headers})
-            await send_with_headers({"type": "http.response.body", "body": body})
-
-        method = scope.get("method", "GET")
+        path, method = scope.get("path", ""), scope.get("method", "GET")
         if path.startswith("/api/") and method != "OPTIONS":
             client = scope.get("client") or ("unknown", 0)
             retry = self.limiter.hit(client[0])
             if retry is not None:
-                await reply(429, _error_body("request.rate_limited",
-                                             f"Слишком много запросов: не более {self.limiter.limit} в минуту с одного адреса.",
-                                             f"Повторите через {retry} с."), [("retry-after", str(retry))])
+                await _send_json(send, 429, _error_body(
+                    "request.rate_limited", f"Слишком много запросов: не более {self.limiter.limit} в минуту с одного адреса.",
+                    f"Повторите через {retry} с."), [("retry-after", str(retry))])
                 return
-
-        if method in ("POST", "PUT", "PATCH", "DELETE"):
-            too_large = _error_body("request.body_too_large",
-                                    f"Тело запроса больше {self.max_body // 1024} КБ.",
-                                    "Уменьшите файл: процесс — не более 30 этапов, тексты — до 2000 символов.")
-            length = None
-            for name, value in scope.get("headers", []):
-                if name == b"content-length":
-                    length = value
-            if length is not None:
-                if not length.isdigit():
-                    await reply(400, _error_body("request.bad_content_length", "Некорректный заголовок Content-Length."))
-                    return
-                if int(length) > self.max_body:
-                    await reply(413, too_large)
-                    return
-            chunks, total = [], 0
-            while True:
-                message = await receive()
-                if message["type"] == "http.disconnect":
-                    return
-                body = message.get("body", b"")
-                total += len(body)
-                if total > self.max_body:
-                    await reply(413, too_large)
-                    return
-                chunks.append(body)
-                if not message.get("more_body", False):
-                    break
-            buffered = b"".join(chunks)
-            delivered = False
-
-            async def replay():
-                nonlocal delivered
-                if not delivered:
-                    delivered = True
-                    return {"type": "http.request", "body": buffered, "more_body": False}
-                return await receive()
-
-            await self.app(scope, replay, send_with_headers)
+        if method not in ("POST", "PUT", "PATCH", "DELETE"):
+            await self.app(scope, receive, send)
             return
-        await self.app(scope, receive, send_with_headers)
+
+        too_large = _error_body("request.body_too_large", f"Тело запроса больше {self.max_body // 1024} КБ.",
+                                "Уменьшите файл: процесс — не более 30 этапов, тексты — до 2000 символов.")
+        length = None
+        for name, value in scope.get("headers", []):
+            if name == b"content-length":
+                length = value
+        if length is not None:
+            if not length.isdigit():
+                await _send_json(send, 400, _error_body("request.bad_content_length", "Некорректный заголовок Content-Length."))
+                return
+            if int(length) > self.max_body:
+                await _send_json(send, 413, too_large)
+                return
+        chunks, total = [], 0
+        while True:
+            message = await receive()
+            if message["type"] == "http.disconnect":
+                return
+            body = message.get("body", b"")
+            total += len(body)
+            if total > self.max_body:
+                await _send_json(send, 413, too_large)
+                return
+            chunks.append(body)
+            if not message.get("more_body", False):
+                break
+        buffered = b"".join(chunks)
+        delivered = False
+
+        async def replay():
+            nonlocal delivered
+            if not delivered:
+                delivered = True
+                return {"type": "http.request", "body": buffered, "more_body": False}
+            return await receive()
+
+        await self.app(scope, replay, send)
+
+
+class StrictCORSMiddleware(CORSMiddleware):
+    """CORS по белому списку; отказ preflight — 400 в едином JSON-формате, а не текстом."""
+
+    def preflight_response(self, request_headers):
+        response = super().preflight_response(request_headers)
+        if response.status_code != 400:
+            return response
+        headers = {k: v for k, v in response.headers.items() if k not in ("content-type", "content-length")}
+        return JSONResponse(status_code=400, headers=headers, content={"ok": False, "errors": [make_error(
+            "request.cors_rejected", "$", "Запрос с этого источника (Origin) или с этим методом/заголовками не разрешён.",
+            "Разрешённые источники задаются переменной окружения ALLOWED_ORIGINS.")]})
 
 
 class SafeStaticFiles(StaticFiles):
@@ -176,18 +226,43 @@ class SafeStaticFiles(StaticFiles):
             await super().check_config()
 
 
+def _load_dotenv(path=None):
+    """Читает локальный .env (KEY=VALUE) в окружение, не перекрывая уже заданные переменные."""
+    path = path or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".env")
+    try:
+        with open(path, encoding="utf-8") as fh:
+            lines = fh.read().splitlines()
+    except OSError:
+        return
+    for line in lines:
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
+
+
+_load_dotenv()
+
+
 def _allowed_origins():
+    """Список из ALLOWED_ORIGINS через запятую; «*» игнорируется."""
     raw = os.environ.get("ALLOWED_ORIGINS", "http://localhost:5173")
     return [o.strip() for o in raw.split(",") if o.strip() and o.strip() != "*"]
 
 
 app = FastAPI(title="AI Process Architect", version=__version__, debug=False,
               description="Детерминированный анализ процессов As-Is и калькулятор To-Be. Анализ — раскрытые правила, без LLM.")
-app.add_middleware(SecurityMiddleware)
-app.add_middleware(CORSMiddleware, allow_origins=_allowed_origins(), allow_credentials=False,
+# add_middleware ставит новый слой снаружи: итог — заголовки → CORS → лимиты → приложение.
+app.add_middleware(RequestLimitsMiddleware)
+app.add_middleware(StrictCORSMiddleware, allow_origins=_allowed_origins(), allow_credentials=False,
                    allow_methods=["GET", "POST"], allow_headers=["Content-Type"], max_age=600)
+app.add_middleware(SecurityHeadersMiddleware)
 app.mount("/static", SafeStaticFiles(directory=STATIC_DIR, check_dir=False), name="static")
 app.include_router(v1_router)
+app.include_router(extra_router, prefix="/api/v1")
+app.include_router(restructure_router, prefix="/api/v1")
+app.include_router(ai_router, prefix="/api/v1")
 
 
 @app.exception_handler(ApiError)
@@ -197,6 +272,7 @@ async def api_error(request, exc):
 
 @app.exception_handler(InputError)
 async def input_error(request, exc):
+    """Прежний формат ошибок для /api/evaluate и /api/examples: 422 и поле error."""
     return JSONResponse(status_code=422, content={"error": str(exc)})
 
 
@@ -207,16 +283,9 @@ HTTP_MESSAGES = {404: "Ресурс не найден.", 405: "Метод не �
 async def http_error(request, exc):
     message = HTTP_MESSAGES.get(exc.status_code, "Ошибка запроса.")
     return JSONResponse(status_code=exc.status_code,
-                        content={"ok": False, "errors": [{"code": f"http.{exc.status_code}", "path": request.url.path,
-                                                          "message": message, "hint": None}]},
+                        content={"ok": False, "errors": [make_error(f"http.{exc.status_code}", request.url.path,
+                                                                    message)]},
                         headers=getattr(exc, "headers", None))
-
-
-@app.exception_handler(Exception)
-async def internal_error(request, exc):
-    return JSONResponse(status_code=500, content={"ok": False, "errors": [{
-        "code": "internal", "path": "$", "message": "Внутренняя ошибка сервера. Подробности не раскрываются.",
-        "hint": "Проверьте входные данные; если ошибка повторяется — сообщите команде."}]})
 
 
 @app.get("/", include_in_schema=False)
@@ -234,6 +303,7 @@ def index():
 
 @app.get("/api/examples/{name}")
 def example(name: str):
+    """Прежний маршрут: пример по имени из белого списка (P001–P003, scenario)."""
     files = {f"P{i:03}": DATA / "processes" / f"P{i:03}.json" for i in range(1, 4)}
     files["scenario"] = DATA / "scenario_P001_to_be.json"
     if name not in files:
@@ -243,11 +313,17 @@ def example(name: str):
 
 @app.post("/api/evaluate")
 async def evaluate(request: Request):
+    """Прежний маршрут: анализ и сравнение через core.py; ошибки — 422 {"error": "..."}."""
     raw = await request.body()
     try:
         body = json.loads(raw)
     except (ValueError, UnicodeDecodeError, RecursionError) as exc:
         raise InputError("Не удалось прочитать JSON") from exc
+    problem = structure_problem(body, LIMITS["max_json_depth"])
+    if problem == "too_deep":
+        raise InputError("JSON слишком глубоко вложен")
+    if problem == "lone_surrogate":
+        raise InputError("Строка в JSON содержит непарный суррогат Unicode")
     if not isinstance(body, dict) or "process" not in body or set(body) - {"process", "scenario"}:
         raise InputError("Ожидается объект с process и необязательным scenario")
     analysis = analyze(body["process"])

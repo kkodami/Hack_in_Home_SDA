@@ -89,14 +89,17 @@ SHORT_STRING_KEYS = {"process_id", "name", "step_id", "role", "scenario_id", "te
 # ---------------------------------------------------------------- helpers
 
 def make_error(code, path, message, hint=None):
+    """Ошибка единого формата {code, path, message, hint}."""
     return {"code": code, "path": path, "message": message, "hint": hint}
 
 
 def make_warning(code, path, message):
+    """Предупреждение: не мешает расчёту, но показывается пользователю."""
     return {"code": code, "path": path, "message": message}
 
 
 def path_str(elems):
+    """['steps', 2, 'name'] → 'steps[2].name'; пустой путь → '$'."""
     out = ""
     for e in elems:
         if isinstance(e, int):
@@ -107,6 +110,7 @@ def path_str(elems):
 
 
 def _path_key(path):
+    """Ключ сортировки пути: steps[10] идёт после steps[9]."""
     parts = re.split(r"(\d+)", path)
     return [(0, int(p)) if p.isdigit() else (1, p) for p in parts]
 
@@ -118,6 +122,7 @@ def finalize(errors):
 
 
 def short(text, limit=60):
+    """Обрезка пользовательского текста для сообщений об ошибках."""
     text = str(text)
     return text if len(text) <= limit else text[:limit - 1] + "…"
 
@@ -143,6 +148,7 @@ def show(value):
 
 
 def json_type(value):
+    """Имя типа JSON для значения Python (bool проверяется раньше int)."""
     if isinstance(value, bool):
         return "boolean"
     if value is None:
@@ -525,6 +531,7 @@ def validate_process(process):
 
 
 def build_graph(process):
+    """Узлы и рёбра линейного процесса для схемы на фронте."""
     steps = process["steps"]
     nodes = [{"id": s["step_id"], "index": i} for i, s in enumerate(steps)]
     edges = [{"source": s["step_id"], "target": t} for s in steps for t in s["next_steps"]]
@@ -532,6 +539,7 @@ def build_graph(process):
 
 
 def summarize(process):
+    """Короткая сводка процесса: число этапов и связей, роли, заполненность error_rate."""
     steps = process["steps"]
     roles = []
     for s in steps:
