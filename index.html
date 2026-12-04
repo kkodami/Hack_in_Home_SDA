@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AI Process Architect</title>
+</head>
+<body>
+  <header class="masthead"><div class="shell"><span class="mark" aria-hidden="true">▥</span> AI Process Architect</div></header>
+  <main class="shell">
+    <section class="intro">
+      <h1>Анализ бизнес-процесса</h1>
+      <p>Загрузите процесс, сравните As-Is и To-Be и проверьте эффект от ваших допущений.</p>
+      <div class="actions">
+        <label class="button primary">Загрузить процесс <input type="file" id="process-file" accept=".json,application/json"></label>
+        <button id="demo" type="button">Открыть пример P001</button>
+      </div>
+      <p id="file-error" class="error" role="alert" hidden></p>
+    </section>
+    <section id="workspace" hidden>
+      <div class="heading">
+        <div><p id="process-id" class="eyebrow"></p><h2 id="process-name"></h2></div>
+        <div class="actions">
+          <label class="button">Загрузить To-Be <input type="file" id="scenario-file" accept=".json,application/json"></label>
+          <button id="reset" type="button">Сбросить To-Be</button>
+        </div>
+      </div>
+      <p id="scenario-note" class="muted" hidden></p>
+      <div class="layout">
+        <section class="card flow-card">
+          <div class="card-head"><h3>Схема процесса</h3><span class="muted" id="step-count"></span></div>
+          <div id="flow-head"><span>Этап</span><span>As-Is</span><span>To-Be</span></div>
+          <ol id="flow"></ol>
+        </section>
+        <aside>
+          <section class="card stats">
+            <h3>Сравнение KPI</h3>
+            <div class="hero-kpi">
+              <span>Условная валовая экономия</span>
+              <strong id="saving"></strong>
+              <span id="hours-saved"></span>
+            </div>
+            <table><thead><tr><th scope="col">Показатель</th><th scope="col">As-Is</th><th scope="col">To-Be</th></tr></thead><tbody id="metrics"></tbody></table>
+          </section>
+          <section class="card stats">
+            <h3>Условия сравнения</h3>
+            <p class="muted">Объём и ставка применяются к обеим моделям.</p>
+            <form id="context" class="fields">
+              <label>Операций в месяц<input name="monthly_volume" type="number" min="1" step="1" required></label>
+              <label>Ставка, ₽/час<input name="hourly_cost_rub" type="number" min="0" step="any" required></label>
+              <button type="submit">Пересчитать</button>
+              <button type="button" id="reset-context">Вернуть исходные</button>
+            </form>
+          </section>
+        </aside>
+      </div>
+    </section>
+  </main>
+  <dialog id="editor">
+    <form id="step-form">
+      <h3 id="step-title"></h3>
+      <p id="step-policy" class="muted"></p>
+      <label>Технология<select name="technology"></select></label>
+      <label>Обоснование<input name="rationale" required></label>
+      <label id="control-label">Ручное подтверждение<input name="human_control"></label>
+      <div id="time-fields"></div>
+      <p id="edit-error" class="error" role="alert" hidden></p>
+      <div class="actions"><button type="submit" class="primary">Применить</button><button type="button" id="cancel">Отмена</button></div>
+    </form>
+  </dialog>
+  <script type="module" src="/main.js"></script>
+</body>
+</html>

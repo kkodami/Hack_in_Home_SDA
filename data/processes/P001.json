@@ -1,0 +1,91 @@
+{
+  "process_id": "P001",
+  "name": "Обработка корпоративной заявки",
+  "description": "Учебный пример; не отражает фактические регламенты банка.",
+  "monthly_volume": 1000,
+  "hourly_cost_rub": 1200,
+  "steps": [
+    {
+      "step_id": "s1",
+      "name": "Регистрация заявки",
+      "role": "Оператор",
+      "action_type": "data_entry",
+      "processing_min": 8,
+      "waiting_min": 12,
+      "error_rate": 0.03,
+      "automation_policy": "allow",
+      "next_steps": [
+        "s2"
+      ],
+      "description": "Ввод структурированных данных из стандартной формы"
+    },
+    {
+      "step_id": "s2",
+      "name": "Проверка комплекта документов",
+      "role": "Специалист",
+      "action_type": "document_analysis",
+      "processing_min": 18,
+      "waiting_min": 40,
+      "error_rate": 0.08,
+      "automation_policy": "human_review",
+      "next_steps": [
+        "s3"
+      ],
+      "description": "Проверка полноты и содержания документов; итог подтверждает сотрудник"
+    },
+    {
+      "step_id": "s3",
+      "name": "Сверка реквизитов",
+      "role": "Специалист",
+      "action_type": "rule_check",
+      "processing_min": 12,
+      "waiting_min": 8,
+      "error_rate": 0.02,
+      "automation_policy": "allow",
+      "next_steps": [
+        "s4"
+      ],
+      "description": "Сопоставление полей с заранее заданными правилами"
+    },
+    {
+      "step_id": "s4",
+      "name": "Экспертная оценка рисков",
+      "role": "Риск-менеджер",
+      "action_type": "expert_judgment",
+      "processing_min": 15,
+      "waiting_min": 60,
+      "error_rate": 0.01,
+      "automation_policy": "manual_only",
+      "next_steps": [
+        "s5"
+      ],
+      "description": "Ответственное решение специалиста"
+    },
+    {
+      "step_id": "s5",
+      "name": "Согласование решения",
+      "role": "Руководитель",
+      "action_type": "approval",
+      "processing_min": 10,
+      "waiting_min": 120,
+      "error_rate": 0.01,
+      "automation_policy": "manual_only",
+      "next_steps": [
+        "s6"
+      ],
+      "description": "Финальное утверждение ответственного лица"
+    },
+    {
+      "step_id": "s6",
+      "name": "Уведомление заявителя",
+      "role": "Оператор",
+      "action_type": "notification",
+      "processing_min": 5,
+      "waiting_min": 5,
+      "error_rate": 0.01,
+      "automation_policy": "allow",
+      "next_steps": [],
+      "description": "Отправка стандартизированного уведомления"
+    }
+  ]
+}

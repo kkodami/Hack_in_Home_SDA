@@ -1,0 +1,166 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AI Process Architect: сценарий To-Be (MVP)",
+  "description": "Меняет только параметры существующих шагов и выбор технологии, не структуру процесса.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "scenario_id",
+    "process_id",
+    "name",
+    "step_overrides"
+  ],
+  "properties": {
+    "scenario_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "process_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "note": {
+      "type": "string"
+    },
+    "comparison_context": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "monthly_volume": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "hourly_cost_rub": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
+    "step_overrides": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "step_id",
+          "technology",
+          "rationale"
+        ],
+        "properties": {
+          "step_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "technology": {
+            "enum": [
+              "manual",
+              "rules_api",
+              "rpa",
+              "classic_ml",
+              "ocr_llm_human_review",
+              "llm_assistant",
+              "template_automation",
+              "none"
+            ]
+          },
+          "rationale": {
+            "type": "string",
+            "minLength": 1
+          },
+          "processing_min": {
+            "type": "number",
+            "minimum": 0
+          },
+          "processing_factor": {
+            "type": "number",
+            "minimum": 0
+          },
+          "waiting_min": {
+            "type": "number",
+            "minimum": 0
+          },
+          "waiting_factor": {
+            "type": "number",
+            "minimum": 0
+          },
+          "processing_assumption": {
+            "type": "string",
+            "minLength": 1
+          },
+          "waiting_assumption": {
+            "type": "string",
+            "minLength": 1
+          },
+          "human_control": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "allOf": [
+          {
+            "not": {
+              "required": [
+                "processing_min",
+                "processing_factor"
+              ]
+            }
+          },
+          {
+            "not": {
+              "required": [
+                "waiting_min",
+                "waiting_factor"
+              ]
+            }
+          },
+          {
+            "if": {
+              "anyOf": [
+                {
+                  "required": [
+                    "processing_min"
+                  ]
+                },
+                {
+                  "required": [
+                    "processing_factor"
+                  ]
+                }
+              ]
+            },
+            "then": {
+              "required": [
+                "processing_assumption"
+              ]
+            }
+          },
+          {
+            "if": {
+              "anyOf": [
+                {
+                  "required": [
+                    "waiting_min"
+                  ]
+                },
+                {
+                  "required": [
+                    "waiting_factor"
+                  ]
+                }
+              ]
+            },
+            "then": {
+              "required": [
+                "waiting_assumption"
+              ]
+            }
+          }
+        ]
+      }
+    }
+  }
+}
