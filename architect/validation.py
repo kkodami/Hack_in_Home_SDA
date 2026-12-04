@@ -628,6 +628,22 @@ def validate_scenario(process, scenario, process_ok=True):
     return finalize(errors), warnings
 
 
+_MIN_ASSUMPTION_WORDS = 3
+
+
+def _norm_text(text):
+    """Текст для сравнения: нижний регистр, ё→е, только буквы и цифры через один пробел."""
+    return " ".join(re.findall(r"\w+", (text or "").lower().replace("ё", "е")))
+
+
+def _separate_assumption(o):
+    """Допущение об ожидании отдельное и содержательное: ≥ 3 слов и не копия rationale/processing_assumption."""
+    own = _norm_text(o.get("waiting_assumption"))
+    if len([w for w in own.split() if not w.isdigit()]) < _MIN_ASSUMPTION_WORDS:
+        return False
+    return own not in {_norm_text(o.get("rationale")), _norm_text(o.get("processing_assumption"))}
+
+
 def _override_checks(i, o, step, where):
     """Политики и предупреждения для одного изменения этапа, прошедшего схему."""
     errors, warnings = [], []
@@ -698,11 +714,16 @@ def _override_checks(i, o, step, where):
                 "warn.factor_above_one", f"step_overrides[{i}].{kind}_factor",
                 f"{where}: {kind}_factor = {show(factor)} > 1 — время увеличится."))
     w_orig, w_new = new_values["waiting"]
-    if w_new < w_orig and not automated:
+    # Сокращение ожидания на ручном этапе по отдельному организационному допущению — ровно то, что требуют правила
+    # организаторов (TO_BE_RULES п. 7, P10, P15), поэтому само по себе это не предупреждение. Предупреждаем только
+    # когда допущение об ожидании не является отдельным и содержательным: скопировано из rationale или
+    # processing_assumption либо состоит из одного-двух слов. Смысл текста система не оценивает — его проверяет человек.
+    if w_new < w_orig and not automated and not _separate_assumption(o):
         warnings.append(make_warning(
             "warn.waiting_reduced_without_technology", f"step_overrides[{i}].waiting_assumption",
-            f"{where}: ожидание уменьшено ({w_orig.normalize():f} → {w_new.normalize():f} мин) без изменения технологии — "
-            "это организационная гипотеза (очередь, SLA, приоритизация); проверьте, что обоснование это отражает."))
+            f"{where}: ожидание уменьшено ({w_orig.normalize():f} → {w_new.normalize():f} мин) без технологии, но "
+            "обоснование waiting_assumption не выглядит отдельным допущением (повторяет другое обоснование или слишком "
+            "короткое). Опишите организационную меру: очередь, SLA, приоритизация — и как её проверить."))
     if automated and p_new == p_orig:
         warnings.append(make_warning(
             "warn.technology_without_effect", f"step_overrides[{i}].technology",

@@ -11,7 +11,7 @@ interface Props {
 }
 
 const RULE: Record<string, string> = {
-  same_role_routine_allow: 'один исполнитель, рутина, allow',
+  same_role_routine_allow: 'один исполнитель, рутина, «автоматизация допустима»',
   consecutive_checks: 'две проверки подряд',
 };
 

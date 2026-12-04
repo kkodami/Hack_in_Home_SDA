@@ -153,7 +153,7 @@ HTTP-коды:
 1. Схема `to_be.schema.json`. «И значение, и множитель» — код `scenario.both_value_and_factor`, сообщение прямо говорит: «для одного показателя укажите либо прямое значение, либо множитель». Отсутствие обязательного assumption — `scenario.missing_assumption`; пустой `rationale` — `scenario.blank_rationale`.
 2. `process_id` совпадает (`scenario.process_mismatch`); каждый `step_id` существует (`scenario.unknown_step`); нет дублей (`scenario.duplicate_step`).
 3. Политики: `manual_only` → технология только `manual`/`none` (`policy.manual_only_technology`); итоговое активное время не меньше исходного (`policy.manual_only_processing_reduced`); ожидание менять можно при наличии `waiting_assumption`. `human_review` + технология не из {`manual`,`none`} → обязателен `human_control` (`policy.human_control_required`).
-4. Предупреждения: `warn.time_increased`, `warn.factor_above_one`, `warn.waiting_reduced_without_technology` (допустимо, это организационная гипотеза), `warn.technology_without_effect`, `warn.llm_assistant_without_human_control` (`llm_assistant` на этапе `allow` без `human_control`: правила организаторов требуют контроль только для `human_review`, поэтому это предупреждение, а не отказ, — но помощник не принимает автономных решений, результат проверяет человек).
+4. Предупреждения: `warn.time_increased`, `warn.factor_above_one`, `warn.waiting_reduced_without_technology` (на этапе с `manual`/`none` ожидание уменьшено, но `waiting_assumption` не выглядит отдельным допущением: совпадает с `rationale` или `processing_assumption` после нормализации регистра и знаков либо короче трёх слов; само сокращение ожидания по отдельному организационному допущению — требование правил, а не повод для предупреждения, поэтому на предложенных движком сценариях его нет; смысл текста проверяет человек), `warn.technology_without_effect`, `warn.llm_assistant_without_human_control` (`llm_assistant` на этапе `allow` без `human_control`: правила организаторов требуют контроль только для `human_review`, поэтому это предупреждение, а не отказ, — но помощник не принимает автономных решений, результат проверяет человек).
 
 Ошибки схемы не скрывают нарушений политик: пункты 2–4 выполняются для тех записей `step_overrides[i]`, в которых нет ошибок схемы и лимитов (записи с такими ошибками пропускаются), `process_id` сверяется, если он сам прошёл схему. Если ошибка относится ко всему массиву `step_overrides` или сценарий — не объект, проверяются только схема и лимиты. В сообщениях политики и технологии названы по-русски («только вручную», «Правила, API и интеграции»); коды и пути — машинные.
 
@@ -361,18 +361,20 @@ HTTP-коды:
 
 Обязательны все P01–P16 из `data/TESTS_PUBLIC.md`, сверка с `expected_public_metrics.json` с допуском 0.01, плюс: детерминизм (два вызова → одинаковые байты, в том числе 100 одинаковых запросов), неизменность входа на всех маршрутах, P003 → `no_changes_needed`, ни одной автоматизации на `manual_only` для P001–P003, `suggested_scenario` каждого примера проходит валидацию сценария, синтетические процессы из 30 шагов и из 1 шага, нулевые времена (проценты `null`), лимит тела, заголовки безопасности, экономика, перестройка, самопроверка, слой ИИ без сети (подменный клиент), разбор враждебного ввода.
 
-Фактический прогон (`.venv/bin/python -m pytest -q`, Python 3.12.15, macOS 26.7.1 arm64): **245 passed, 1538 subtests passed за 1,66 с**, одно предупреждение об устаревании в `starlette.testclient`.
+Фактический прогон (`.venv/bin/python -m pytest -q`, Python 3.12.15, macOS 26.7.1 arm64): **365 passed, 1556 subtests passed за 2,89 с**, одно предупреждение об устаревании в `starlette.testclient`.
 
 | Файл | Тестов | Что проверяет |
 |---|---|---|
 | `tests/test_public.py` | 16 | Публичные P01–P16 |
 | `tests/test_core.py` | 13 | Прежний фасад `core.py` и маршруты `/api/evaluate`, `/api/examples` |
-| `tests/test_validation.py` | 29 | Схема, логика, сценарий, политики, пороги, сообщения |
-| `tests/test_analysis.py` | 38 | Сигналы, выбор технологий, вердикты, примеры V01–V10 |
+| `tests/test_validation.py` | 34 | Схема, логика, сценарий, политики, пороги, сообщения, отдельное допущение об ожидании |
+| `tests/test_analysis.py` | 40 | Сигналы, выбор технологий, вердикты, примеры V01–V10 |
 | `tests/test_api.py` | 24 | Маршруты `/api/v1`, формат ошибок, коды ответов |
 | `tests/test_hardening.py` | 37 | Unicode и разбор JSON, CSV, заголовки и CORS, обход путей, лимит частоты, нагрузка, крайние числа, детерминизм |
 | `tests/test_economics.py` | 14 | `/economics`: формулы, отсутствие затрат, ошибки ввода |
-| `tests/test_restructure.py` | 41 | `/restructure` и `/restructure/suggest`: операции, политики, ошибки |
+| `tests/test_restructure.py` | 52 | `/restructure` и `/restructure/suggest`: операции, политики, ошибки |
 | `tests/test_selfcheck.py` | 6 | `/selfcheck`: 16/16, детерминизм, изоляция сбоя одной проверки |
 | `tests/test_ai.py` | 27 | Слой ИИ: резервный режим, проверка чисел, политики черновика, конфигурация, ошибки |
-| **Итого** | **245** | |
+| `tests/test_review_fixes.py` | 77 | Исправления по ревью: разбор текста без отказа в обслуживании, ожидание по P15, машинные роли, лимиты `/ai`, политики перестройки, длинный `process_id`, `llm_assistant` без контроля, программа внедрения |
+| `tests/test_acceptance_fixes.py` | 25 | Доработки по приёмке: раскрытие `/ai/explain`, тексты перестройки, русские названия политик и технологий, объём и ставка из текста, все ошибки CSV, `/meta` = каталог, ошибки схемы и политик сценария вместе |
+| **Итого** | **365** | |

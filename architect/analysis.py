@@ -213,7 +213,10 @@ def _checks(f, st):
     if f["err"] is None:
         lines.append("доля ошибок: нет данных (сигнал не оценивается)")
     else:
-        lines.append(f"доля ошибок {pct_ru(f['err'])} {_cmp(f['err'], D(st['error_rate_medium']))} порога {pct_ru(D(st['error_rate_medium']))}")
+        line = f"доля ошибок {pct_ru(f['err'])} {_cmp(f['err'], D(st['error_rate_medium']))} порога {pct_ru(D(st['error_rate_medium']))}"
+        if f["err"] >= D(st["error_rate_high"]):
+            line += f" и ≥ порога высокой доли {pct_ru(D(st['error_rate_high']))}"
+        lines.append(line)
     return lines
 
 
@@ -566,7 +569,8 @@ def _recommend(f, signals, material, st, totals, process, main_bottleneck):
                                                              f"{'согласуются' if len(relevant) > 1 else 'согласуется'} с выбором. ")
                         + "Это слабый признак: основа выбора — тип действия и цифры этапа.")
         if error_sig:
-            args.append(f"Доля ошибок {pct_ru(f['err'])} (порог {pct_ru(D(st['error_rate_medium']))}): {t['error_how']}. "
+            # Тот же порог, что сработал в сигнале: высокая доля — error_rate_high, заметная — error_rate_medium.
+            args.append(f"Доля ошибок {pct_ru(f['err'])} ≥ порога {pct_ru(D(str(error_sig['threshold'])))}: {t['error_how']}. "
                         "Ошибки — диагностический признак и в расчёт трудозатрат не входят.")
         if "high_active_share" in codes:
             args.append(f"Этап занимает {ru(f['active_share'])}% активного времени процесса — изменение заметно для процесса в целом.")

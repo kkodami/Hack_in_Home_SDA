@@ -304,11 +304,14 @@ function Thresholds({
           {list.map((t) => {
             const id = `thr-${t.key}`;
             const err = local[t.key] ?? serverErr[t.key];
+            const title = t.title ?? THRESHOLD_TITLE[t.key] ?? t.key;
+            // Единица уже в названии («…, %», «…, экз./мес», «(0–1)») — второй раз не показываем.
+            const showUnit = !!t.unit && !title.includes(t.unit) && !title.includes('(0–1)');
             return (
               <div key={t.key} className={`field thr${err ? ' field-invalid' : ''}`}>
                 <label className="field-label" htmlFor={id}>
-                  {t.title ?? THRESHOLD_TITLE[t.key] ?? t.key}
-                  {t.unit ? <span className="muted"> · {t.unit}</span> : null}
+                  {title}
+                  {showUnit ? <span className="muted"> · {t.unit}</span> : null}
                 </label>
                 <input
                   id={id}

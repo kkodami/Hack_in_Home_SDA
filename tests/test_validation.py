@@ -156,7 +156,34 @@ class ScenarioValidationTests(unittest.TestCase):
     def test_published_scenario_valid(self):
         errors, warnings = validate_scenario(self.p, self.s)
         self.assertEqual(errors, [])
-        self.assertIn("warn.waiting_reduced_without_technology", {w["code"] for w in warnings})
+        # s5 (ручной этап): ожидание уменьшено отдельным организационным допущением — так требуют правила, не предупреждение
+        self.assertNotIn("warn.waiting_reduced_without_technology", {w["code"] for w in warnings})
+
+    def waiting_warnings(self, mutate):
+        s = deepcopy(self.s)
+        mutate(s["step_overrides"][4])  # s5, manual, ожидание 120 → 110
+        errors, warnings = validate_scenario(self.p, s)
+        self.assertEqual(errors, [])
+        return [w for w in warnings if w["code"] == "warn.waiting_reduced_without_technology"]
+
+    def test_waiting_assumption_copied_from_rationale_warns(self):
+        found = self.waiting_warnings(lambda o: o.update(waiting_assumption=o["rationale"].upper() + "  "))
+        self.assertEqual([w["path"] for w in found], ["step_overrides[4].waiting_assumption"])
+
+    def test_waiting_assumption_copied_from_processing_assumption_warns(self):
+        self.assertTrue(self.waiting_warnings(lambda o: o.update(waiting_assumption=o["processing_assumption"])))
+
+    def test_waiting_assumption_too_short_warns(self):
+        for text in ("очередь", "SLA 30 мин", "-", "10 → 5"):
+            with self.subTest(text=text):
+                self.assertTrue(self.waiting_warnings(lambda o: o.update(waiting_assumption=text)))
+
+    def test_separate_waiting_assumption_no_warning(self):
+        self.assertFalse(self.waiting_warnings(
+            lambda o: o.update(waiting_assumption="Приоритизация очереди согласований и SLA 2 часа")))
+
+    def test_waiting_not_reduced_no_warning(self):
+        self.assertFalse(self.waiting_warnings(lambda o: o.update(waiting_min=120, waiting_assumption="-")))
 
     def test_missing_assumption(self):
         self.assertIn("scenario.missing_assumption", self.errors(lambda s: s["step_overrides"][2].pop("processing_assumption")))

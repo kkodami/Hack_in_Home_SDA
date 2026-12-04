@@ -424,6 +424,24 @@ class ExpertReviewTests(unittest.TestCase):
             with self.subTest(pid=p["process_id"]):
                 self.assertEqual(validate_scenario(p, run(p)["suggested_scenario"])[0], [])
 
+    def test_error_argument_names_triggered_threshold(self):
+        # В аргументе рекомендации тот же порог, что в сигнале: 8% — «≥ порога 5%», 3% — «≥ порога 3%».
+        r = run(process("P001"))
+        for sid, thr in (("s2", "5%"), ("s1", "3%")):
+            st = step(r, sid)
+            sig = next(x for x in st["signals"] if x["code"] == "high_error_rate")
+            self.assertTrue(sig["evidence"].endswith(f"≥ порога {thr}"))
+            args = [a for a in st["recommendation"]["arguments"] if a.startswith("Доля ошибок")]
+            self.assertEqual(len(args), 1)
+            self.assertIn(f"≥ порога {thr}:", args[0])
+
+    def test_suggested_scenarios_do_not_warn_about_own_waiting_assumptions(self):
+        # Движок сокращает ожидание отдельным организационным допущением — на своих же сценариях не предупреждает.
+        for p in all_processes():
+            with self.subTest(pid=p["process_id"]):
+                warnings = validate_scenario(p, run(p)["suggested_scenario"])[1]
+                self.assertNotIn("warn.waiting_reduced_without_technology", {w["code"] for w in warnings})
+
     def test_new_settings_are_disclosed_and_validated(self):
         for key in ("min_waiting_share_pct", "high_monthly_hours", "min_volume_for_ml", "min_human_check_min"):
             self.assertIn(key, DEFAULTS)

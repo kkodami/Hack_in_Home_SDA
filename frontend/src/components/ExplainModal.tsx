@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { api, failureList, isAbort } from '../api/client';
 import type { AiExplainResponse, AnalyzeResponse, ApiErrorItem, Process } from '../api/types';
-import { integer } from '../lib/format';
+import { integer, plural } from '../lib/format';
 import { AiBadge, AiDisclosure, useAiStatus, useElapsed } from './AiBits';
 import { ErrorList, Modal, Spinner } from './common';
 
@@ -137,7 +137,7 @@ export function ExplainModal({ source, process, analysis, stepId, onClose }: Pro
             <p className="small muted">Переданный анализ не совпал с пересчётом — использован пересчёт движка.</p>
           ) : null}
           <details className="ex-facts">
-            <summary className="small">Факты движка, на которые опирается ответ: {result.grounded_facts.length}</summary>
+            <summary className="small">{factsSummary(result)}</summary>
             <dl className="ex-facts-list small">
               {result.grounded_facts.map((f) => (
                 <div key={f.id}>
@@ -151,4 +151,13 @@ export function ExplainModal({ source, process, analysis, stepId, onClose }: Pro
       ) : null}
     </Modal>
   );
+}
+
+/** Подпись к списку фактов: что именно значит число. Модели передаются все факты расчёта, а каждое число её ответа
+ *  сверяется с ними (иначе показывается резервный ответ); резервный ответ собирается правилами из тех же фактов. */
+function factsSummary(r: AiExplainResponse): string {
+  const n = r.grounded_facts.length;
+  return r.mode === 'llm'
+    ? `Ответ сверен с ${n} ${plural(n, 'фактом', 'фактами', 'фактами')} расчёта: чисел вне расчёта в нём нет`
+    : `Ответ составлен правилами из ${n} ${plural(n, 'факта', 'фактов', 'фактов')} расчёта`;
 }
