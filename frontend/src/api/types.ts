@@ -397,3 +397,215 @@ export interface CsvImportRequest {
 }
 
 export type CsvImportResponse = ValidateProcessResponse;
+
+/* ---------- Дополнительно: GET /selfcheck ---------- */
+
+export interface SelfCheckItem {
+  id: string;
+  title: string;
+  what: string;
+  expected: string;
+  actual: string;
+  passed: boolean;
+  kind: 'technical' | 'expert' | string;
+}
+
+export interface SelfCheckResponse {
+  ok?: boolean;
+  passed: number;
+  total: number;
+  engine_version: string;
+  checks: SelfCheckItem[];
+}
+
+/* ---------- Дополнительно: POST /economics ---------- */
+
+export interface EconomicsCosts {
+  one_time_rub?: number;
+  monthly_rub?: number;
+}
+
+export interface EconomicsRequest {
+  process: unknown;
+  scenario: Scenario | null;
+  costs: EconomicsCosts | null;
+  horizon_months: number;
+}
+
+export interface EconomicsSensitivity {
+  level: number;
+  level_pct: number;
+  to_be: Kpi;
+  monthly_labor_hours_saved: number;
+  gross_labor_saving_rub_per_month: number;
+  net_monthly_saving_rub: number | null;
+  payback_months: number | null;
+  net_over_horizon_rub: number | null;
+}
+
+export interface EconomicsContribution {
+  step_id: string;
+  index: number;
+  name: string;
+  technology: Technology | null;
+  processing_as_is_min: number;
+  processing_to_be_min: number;
+  active_saved_per_case_min: number;
+  monthly_labor_hours_saved: number;
+  saving_rub_per_month: number;
+  share_pct: number | null;
+  one_time_cost_rub: number | null;
+  monthly_cost_rub: number | null;
+}
+
+export interface EconomicsFormula {
+  id: string;
+  expression: string;
+  substitution: string;
+  result: number | null;
+}
+
+export interface EconomicsResponse {
+  ok: true;
+  model: { id: string; title: string; status: string; separate_from_base: boolean; note: string };
+  horizon_months: number;
+  context: { monthly_volume: number; hourly_cost_rub: number; overridden: boolean; overridden_fields: string[] };
+  gross: {
+    gross_labor_saving_rub_per_month: number;
+    monthly_labor_hours_saved: number;
+    active_saved_per_case_min: number;
+    saving_per_case_rub: number;
+    as_is_monthly_labor_cost_rub: number;
+    to_be_monthly_labor_cost_rub: number;
+  };
+  costs: { provided: boolean; one_time_rub: number | null; monthly_rub: number | null; note: string | null };
+  net: {
+    net_monthly_saving_rub: number | null;
+    payback_months: number | null;
+    payback_note: string | null;
+    cumulative: { month: number; cumulative_net_rub: number }[] | null;
+    net_over_horizon_rub: number | null;
+    total_costs_over_horizon_rub: number | null;
+    roi_over_horizon_pct: number | null;
+    roi_note: string | null;
+    note: string | null;
+  };
+  break_even: {
+    saving_per_case_rub: number;
+    current_monthly_volume: number;
+    monthly_volume_break_even: number | null;
+    monthly_volume_break_even_note: string | null;
+    volume_for_payback_within_horizon: number | null;
+    volume_for_payback_within_horizon_note: string | null;
+  };
+  sensitivity: EconomicsSensitivity[];
+  step_contribution: EconomicsContribution[];
+  assumptions: string[];
+  formulas: EconomicsFormula[];
+  warnings: ApiWarning[];
+}
+
+/* ---------- Дополнительно: перестройка графа ---------- */
+
+export interface RestructureOperation {
+  op: string;
+  justification: string;
+  time_assumption?: string;
+  new_step?: Partial<ProcessStep> & { step_id: string; name: string };
+  step_ids?: string[];
+  [key: string]: unknown;
+}
+
+export interface RestructureSuggestion {
+  id: string;
+  kind: string;
+  rules: string[];
+  step_ids: string[];
+  title: string;
+  evidence: string[];
+  rationale: string;
+  caveats: string[];
+  effect: { status: string; processing_min_default: number; waiting_min_default: number; note: string } | null;
+  operation: RestructureOperation;
+  conflicts_with: string[];
+}
+
+export interface RestructureSuggestResponse {
+  ok: true;
+  label: string;
+  suggestions: RestructureSuggestion[];
+  explanation: string;
+  note: string;
+}
+
+export interface RestructureDiffItem {
+  step_id: string;
+  status: 'kept' | 'merged_result' | 'merged_into' | 'removed' | 'added' | 'moved' | 'updated' | string;
+  from?: string[];
+  into?: string;
+  original_index?: number;
+  new_index?: number;
+}
+
+export interface RestructureMessage {
+  code: string;
+  path: string;
+  message: string;
+}
+
+export interface RestructureResponse {
+  ok: true;
+  label: string;
+  original: Kpi;
+  restructured: Kpi;
+  delta: Record<string, number | null>;
+  context: { monthly_volume: number; hourly_cost_rub: number };
+  process: Process;
+  diff: { steps: RestructureDiffItem[]; removed_count: number; added_count: number; merged_count: number };
+  applied: { index: number; op: string; summary: string; justification: string }[];
+  warnings: RestructureMessage[];
+  assumptions: RestructureMessage[];
+}
+
+/* ---------- Дополнительно: ИИ под контролем ---------- */
+
+export type AiMode = 'llm' | 'fallback_rules' | string;
+
+export interface AiModeInfo {
+  mode: AiMode;
+  model: string | null;
+  fallback_reason: string | null;
+  disclosure: string;
+}
+
+export interface AiStatusResponse extends AiModeInfo {
+  available: boolean;
+}
+
+export interface AiUnresolved {
+  path: string;
+  question: string;
+  assumed?: unknown;
+}
+
+export interface AiDraftResponse extends AiModeInfo {
+  ok: true;
+  draft: Process | null;
+  validation: { ok: boolean; errors: ApiErrorItem[]; warnings: ApiWarning[] };
+  unresolved: AiUnresolved[];
+  notes: string[];
+  status: string;
+}
+
+export interface AiFact {
+  id: string;
+  label: string;
+  value: unknown;
+}
+
+export interface AiExplainResponse extends AiModeInfo {
+  ok: true;
+  answer: string;
+  grounded_facts: AiFact[];
+  analysis_source: string;
+}

@@ -18,8 +18,12 @@ import {
 } from '../lib/scenario';
 import { AnalysisView } from './AnalysisView';
 import { CalcView } from './CalcView';
+import { EconomicsView } from './EconomicsView';
+import { ExplainModal } from './ExplainModal';
+import { RestructureView } from './RestructureView';
+import { SelfCheckModal } from './SelfCheckModal';
 import { ErrorList, Spinner, WarnSummary } from './common';
-import { IconAlert, IconApply, IconArrowLeft, IconCheck, IconDownload, IconInfo, IconPrint, IconReset, IconRules, IconUpload } from './Icons';
+import { IconAlert, IconApply, IconArrowLeft, IconCheck, IconChevron, IconDownload, IconInfo, IconPrint, IconReset, IconRules, IconUpload } from './Icons';
 import { KpiStrip } from './KpiStrip';
 import { MobileChain } from './MobileChain';
 import { PrintReport } from './PrintReport';
@@ -32,11 +36,13 @@ import { MAX_VARIANTS, VariantsView, type Variant } from './VariantsView';
 
 const NO_ERRORS: ApiErrorItem[] = [];
 
-type Tab = 'scheme' | 'analysis' | 'calc' | 'variants' | 'source';
+type Tab = 'scheme' | 'analysis' | 'calc' | 'economics' | 'restructure' | 'variants' | 'source';
 const TABS: { id: Tab; label: string; short?: string }[] = [
   { id: 'scheme', label: 'Схема' },
   { id: 'analysis', label: 'Анализ' },
   { id: 'calc', label: 'Расчёт' },
+  { id: 'economics', label: 'Экономика' },
+  { id: 'restructure', label: 'Перестройка' },
   { id: 'variants', label: 'Варианты' },
   { id: 'source', label: 'Исходные данные', short: 'Данные' },
 ];
@@ -65,6 +71,12 @@ export function Workspace({ source, process, validation, meta, sampleScenario, o
   const [activeVariant, setActiveVariant] = useState<number | null>(null);
   const [loadOpen, setLoadOpen] = useState(false);
   const [engineOpen, setEngineOpen] = useState(false);
+  const [explainOpen, setExplainOpen] = useState(false);
+  const [selfOpen, setSelfOpen] = useState(false);
+  const closeExplain = useCallback(() => setExplainOpen(false), []);
+  const closeSelf = useCallback(() => setSelfOpen(false), []);
+  const tabsRef = useRef<HTMLDivElement>(null);
+  const [tabEdge, setTabEdge] = useState({ left: false, right: false });
   const [toast, setToast] = useState<{ text: string; tone: 'ok' | 'warn' } | null>(null);
   const variantSeq = useRef(1);
 
@@ -254,6 +266,30 @@ export function Workspace({ source, process, validation, meta, sampleScenario, o
     }
   };
 
+  /* Вкладки на телефоне листаются: показываем край, за которым есть ещё вкладки, и докручиваем к активной. */
+  useEffect(() => {
+    const el = tabsRef.current;
+    if (!el) return;
+    const upd = () => setTabEdge({ left: el.scrollLeft > 2, right: el.scrollLeft + el.clientWidth < el.scrollWidth - 2 });
+    upd();
+    el.addEventListener('scroll', upd, { passive: true });
+    window.addEventListener('resize', upd);
+    return () => {
+      el.removeEventListener('scroll', upd);
+      window.removeEventListener('resize', upd);
+    };
+  }, [mobile]);
+  useEffect(() => {
+    const el = tabsRef.current;
+    const btn = document.getElementById(`tab-${tab}`);
+    if (!el || !btn) return;
+    const l = btn.offsetLeft - el.offsetLeft;
+    if (l < el.scrollLeft + 24 || l + btn.offsetWidth > el.scrollLeft + el.clientWidth - 24) {
+      el.scrollTo({ left: Math.max(0, l - (el.clientWidth - btn.offsetWidth) / 2), behavior: 'smooth' });
+    }
+  }, [tab]);
+  const scrollTabs = (dir: 1 | -1) => tabsRef.current?.scrollBy({ left: dir * tabsRef.current.clientWidth * 0.6, behavior: 'smooth' });
+
   const condOverridden = draft.volume !== null || draft.rate !== null;
   const allWarnings = useMemo(() => {
     const seen = new Set<string>();
@@ -312,6 +348,14 @@ export function Workspace({ source, process, validation, meta, sampleScenario, o
           </div>
         </div>
         <div className="ws-actions">
+          <button type="button" className="btn btn-sm" onClick={() => setExplainOpen(true)}>
+            <IconInfo />
+            <span>Объяснить простыми словами</span>
+          </button>
+          <button type="button" className="btn btn-sm" onClick={() => setSelfOpen(true)}>
+            <IconCheck />
+            <span>Самопроверка</span>
+          </button>
           <button type="button" className="btn btn-sm" onClick={() => setLoadOpen(true)}>
             <IconUpload />
             <span>Загрузить сценарий</span>
@@ -405,7 +449,13 @@ export function Workspace({ source, process, validation, meta, sampleScenario, o
 
       <div className="ws-body">
         <div className="ws-main">
-          <div className="tabs" role="tablist" aria-label="Разделы" onKeyDown={onTabKey}>
+          <div className={`tabs-shell${tabEdge.left ? ' can-left' : ''}${tabEdge.right ? ' can-right' : ''}`}>
+          {tabEdge.left ? (
+            <button type="button" className="tabs-arrow tabs-arrow-left" tabIndex={-1} aria-hidden="true" onClick={() => scrollTabs(-1)}>
+              <IconChevron size={16} />
+            </button>
+          ) : null}
+          <div className="tabs" role="tablist" aria-label="Разделы" onKeyDown={onTabKey} ref={tabsRef}>
             {TABS.map((t) => (
               <button
                 key={t.id}
@@ -434,6 +484,12 @@ export function Workspace({ source, process, validation, meta, sampleScenario, o
                 {t.id === 'variants' && variants.length ? <span className="tab-badge">{variants.length}</span> : null}
               </button>
             ))}
+          </div>
+          {tabEdge.right ? (
+            <button type="button" className="tabs-arrow tabs-arrow-right" tabIndex={-1} aria-hidden="true" onClick={() => scrollTabs(1)}>
+              <IconChevron size={16} />
+            </button>
+          ) : null}
           </div>
 
           <div id={`panel-${tab}`} role="tabpanel" aria-labelledby={`tab-${tab}`} className="tabpanel" tabIndex={-1}>
@@ -515,6 +571,8 @@ export function Workspace({ source, process, validation, meta, sampleScenario, o
                 }}
               />
             ) : null}
+            {tab === 'economics' ? <EconomicsView source={source} scenario={ser.scenario} blocked={blocked} meta={meta} /> : null}
+            {tab === 'restructure' ? <RestructureView source={source} process={process} /> : null}
             {tab === 'source' ? <SourceView source={source} validation={validation} /> : null}
           </div>
         </div>
@@ -541,6 +599,8 @@ export function Workspace({ source, process, validation, meta, sampleScenario, o
         </div>
       ) : null}
 
+      {explainOpen ? <ExplainModal source={source} process={process} analysis={analysis} stepId={selected} onClose={closeExplain} /> : null}
+      {selfOpen ? <SelfCheckModal onClose={closeSelf} /> : null}
       {loadOpen ? <ScenarioLoadModal source={source} processId={process.process_id} hasSample={sampleScenario} onClose={() => setLoadOpen(false)} onLoaded={onLoadedScenario} /> : null}
 
       {toast ? (

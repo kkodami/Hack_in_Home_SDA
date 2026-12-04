@@ -1,9 +1,12 @@
-import { useId, useRef, useState, type DragEvent } from 'react';
-import type { ApiErrorItem, SampleInfo } from '../api/types';
+import { useCallback, useId, useRef, useState, type DragEvent } from 'react';
+import type { MetaView } from '../api/normalize';
+import type { ApiErrorItem, Process, SampleInfo } from '../api/types';
 import { readTextFile } from '../lib/download';
 import { integer, plural } from '../lib/format';
 import { ErrorList, Spinner } from './common';
-import { IconAlert, IconArrowRight, IconChevronDown, IconFile, IconRules, IconTable, IconUpload } from './Icons';
+import { IconAlert, IconArrowRight, IconCheck, IconChevronDown, IconFile, IconRules, IconTable, IconUpload } from './Icons';
+import { SelfCheckModal } from './SelfCheckModal';
+import { TextToProcess } from './TextToProcess';
 
 export type StartError =
   | { kind: 'parse'; fileName: string; detail: string }
@@ -18,6 +21,8 @@ interface Props {
   busy: string | null;
   error: StartError | null;
   disclosure: string;
+  meta: MetaView;
+  onDraft: (draft: Process) => void;
   onText: (text: string, fileName: string) => void;
   onSample: (id: string) => void;
   onCsv: () => void;
@@ -30,6 +35,8 @@ export function StartScreen(p: Props) {
   const [drag, setDrag] = useState(false);
   const inputId = useId();
   const firstSample = p.samples?.[0];
+  const [selfOpen, setSelfOpen] = useState(false);
+  const closeSelf = useCallback(() => setSelfOpen(false), []);
 
   const take = async (file: File | undefined) => {
     if (!file) return;
@@ -149,6 +156,8 @@ export function StartScreen(p: Props) {
 
             {p.error ? <StartErrorView error={p.error} /> : null}
 
+            <TextToProcess meta={p.meta} disabled={!!p.busy} onOpen={p.onDraft} />
+
             <ol className="howto" aria-label="Как это работает">
               <li>
                 <b>Проверка</b>
@@ -195,6 +204,16 @@ export function StartScreen(p: Props) {
                 </ul>
               )}
             </section>
+            <section className="card card-pad selfcheck-card" aria-labelledby={`${inputId}-sc`}>
+              <h2 id={`${inputId}-sc`} className="card-title">
+                <IconCheck />
+                Самопроверка движка
+              </h2>
+              <p className="small muted">Живой прогон публичных тестов организаторов P01–P16 на этом сервере: ожидалось и получено по каждой проверке.</p>
+              <button type="button" className="btn" onClick={() => setSelfOpen(true)}>
+                Запустить самопроверку
+              </button>
+            </section>
             <details className="card card-pad engine-note">
               <summary className="engine-note-head">
                 <IconRules />
@@ -206,6 +225,7 @@ export function StartScreen(p: Props) {
           </aside>
         </div>
       </div>
+      {selfOpen ? <SelfCheckModal onClose={closeSelf} /> : null}
     </main>
   );
 }

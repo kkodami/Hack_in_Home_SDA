@@ -1,13 +1,22 @@
 import type {
+  AiDraftResponse,
+  AiExplainResponse,
+  AiStatusResponse,
   AnalyzeResponse,
   ApiErrorItem,
   CalculateResponse,
   CsvImportRequest,
   CsvImportResponse,
+  EconomicsRequest,
+  EconomicsResponse,
   HealthResponse,
   MetaResponse,
+  RestructureOperation,
+  RestructureResponse,
+  RestructureSuggestResponse,
   SampleInfo,
   Scenario,
+  SelfCheckResponse,
   ScenarioValidateResponse,
   Settings,
   ValidateProcessResponse,
@@ -118,7 +127,25 @@ export const api = {
   calculate: (process: unknown, scenario: Scenario | null, signal?: AbortSignal) =>
     request<CalculateResponse>('POST', '/calculate', { process, scenario }, signal),
   importCsv: (body: CsvImportRequest, signal?: AbortSignal) => request<CsvImportResponse>('POST', '/import/csv', body, signal),
+  /* Дополнительные модели */
+  selfcheck: (signal?: AbortSignal) => request<SelfCheckResponse>('GET', '/selfcheck', undefined, signal),
+  economics: (body: EconomicsRequest, signal?: AbortSignal) => request<EconomicsResponse>('POST', '/economics', body, signal),
+  restructureSuggest: (process: unknown, signal?: AbortSignal) =>
+    request<RestructureSuggestResponse>('POST', '/restructure/suggest', { process }, signal),
+  restructure: (process: unknown, operations: RestructureOperation[], signal?: AbortSignal) =>
+    request<RestructureResponse>('POST', '/restructure', { process, operations }, signal),
+  /* Слой генеративной модели под контролем движка */
+  aiStatus: (signal?: AbortSignal) => request<AiStatusResponse>('GET', '/ai/status', undefined, signal),
+  aiTextToProcess: (text: string, signal?: AbortSignal) => request<AiDraftResponse>('POST', '/ai/text-to-process', { text }, signal),
+  aiExplain: (body: { process: unknown; analysis?: unknown; question?: string | null; step_id?: string | null }, signal?: AbortSignal) =>
+    request<AiExplainResponse>('POST', '/ai/explain', body, signal),
 };
+
+/** Ошибку запроса — в список для ErrorList. */
+export function failureList(e: unknown) {
+  if (e instanceof ApiFailure) return e.errors.length ? e.errors : [{ code: e.kind, path: '', message: e.message }];
+  return [{ code: 'error', path: '', message: e instanceof Error ? e.message : String(e) }];
+}
 
 /** Сервер вернул процесс-обёртку {process: …} или сам процесс — берём сам процесс. */
 export function unwrapProcess(x: unknown): unknown {

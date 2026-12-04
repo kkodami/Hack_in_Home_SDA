@@ -133,6 +133,8 @@ export function App() {
         busy={busy}
         error={error}
         disclosure={meta.engine.disclosure}
+        meta={meta}
+        onDraft={(d) => void loadRaw(d, 'черновик из текста')}
         onText={onText}
         onSample={(id) => void onSample(id)}
         onCsv={() => setCsvOpen(true)}
