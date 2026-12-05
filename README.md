@@ -15,7 +15,7 @@
 
 Презентация: [docs/presentation/AI_Process_Architect.pdf](docs/presentation/AI_Process_Architect.pdf)
 
-Ролик о продукте (1 минута): https://process-architect.2-29-175-152.sslip.io/media/AI_Process_Architect_promo.mp4
+Ролик о продукте (1 минута): https://github.com/kkodami/Hack_in_Home_SDA/releases/download/demo/AI_Process_Architect_promo.mp4
 
 ## Быстрый запуск
 
