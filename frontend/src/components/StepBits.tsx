@@ -54,6 +54,8 @@ export function SignalChips({ signals, max = 4 }: { signals: Signal[]; max?: num
 export function Diff({ from, to, unit = '' }: { from: number; to: number; unit?: string }) {
   const d = to - from;
   if (Math.abs(d) < 1e-9) return null;
+  /* Разница меньше точности отображения — не показываем «−0». */
+  if (minutes(Math.abs(d)) === minutes(0)) return null;
   return (
     <span className={`diff ${d < 0 ? 'diff-good' : 'diff-bad'}`}>
       {signed(d)}

@@ -46,9 +46,12 @@ export function factor(x: number | null | undefined): string {
 
 /** Число со знаком: +5, −3. */
 export function signed(x: number, f: (n: number) => string = minutes): string {
+  const zero = f(0);
+  /* Разница меньше точности отображения: без знака, чтобы не получалось «−0». */
+  if (f(Math.abs(x)) === zero) return zero;
   if (x > 0) return `+${f(x)}`;
   if (x < 0) return `${MINUS}${f(-x)}`;
-  return f(0);
+  return zero;
 }
 
 /** Разбор пользовательского ввода с запятой. */
@@ -70,4 +73,31 @@ export function plural(n: number, one: string, few: string, many: string): strin
   if (b > 1 && b < 5) return few;
   if (b === 1) return one;
   return many;
+}
+
+const fmtSub = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 });
+const fmtSubFine = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 6 });
+
+/**
+ * Подстановка формулы приходит с сервера строкой вида «1133.333333 × 1200».
+ * Приводит числа в ней к виду остального отчёта: десятичная запятая, пробелы в тысячах, настоящий минус.
+ * Остальной текст не меняется.
+ */
+export function formulaText(s: string): string {
+  return s
+    .replace(/\d+(?:\.\d+)?/g, (t) => {
+      const n = Number(t);
+      if (!Number.isFinite(n)) return t;
+      const short = fmtSub.format(n);
+      /* очень малые значения не превращаем в «0» */
+      return n !== 0 && Number(short.replace(/\s/g, '').replace(',', '.')) === 0 ? fmtSubFine.format(n) : short;
+    })
+    .replace(/(^|[\s(])-(?=[\s\d])/g, `$1${MINUS}`);
+}
+
+const fmtDate = new Intl.DateTimeFormat('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+
+/** Дата и время формирования отчёта: «05.12.2026, 14:32». */
+export function dateTime(d: Date): string {
+  return fmtDate.format(d);
 }

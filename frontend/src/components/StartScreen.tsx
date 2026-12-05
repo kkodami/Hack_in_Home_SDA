@@ -1,4 +1,4 @@
-import { useCallback, useId, useRef, useState, type DragEvent } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type DragEvent } from 'react';
 import type { MetaView } from '../api/normalize';
 import type { ApiErrorItem, Process, SampleInfo } from '../api/types';
 import { readTextFile } from '../lib/download';
@@ -37,6 +37,15 @@ export function StartScreen(p: Props) {
   const firstSample = p.samples?.[0];
   const [selfOpen, setSelfOpen] = useState(false);
   const closeSelf = useCallback(() => setSelfOpen(false), []);
+  const errRef = useRef<HTMLDivElement>(null);
+
+  /* Ошибка появляется ниже зоны загрузки и может оказаться за краем экрана: показываем её и переводим на неё фокус. */
+  useEffect(() => {
+    const el = errRef.current;
+    if (!p.error || !el) return;
+    el.scrollIntoView({ block: 'center', behavior: 'auto' });
+    el.focus({ preventScroll: true });
+  }, [p.error]);
 
   const take = async (file: File | undefined) => {
     if (!file) return;
@@ -156,7 +165,11 @@ export function StartScreen(p: Props) {
               ) : null}
             </div>
 
-            {p.error ? <StartErrorView error={p.error} /> : null}
+            {p.error ? (
+              <div ref={errRef} className="start-error" tabIndex={-1}>
+                <StartErrorView error={p.error} />
+              </div>
+            ) : null}
 
             <TextToProcess meta={p.meta} disabled={!!p.busy} onOpen={p.onDraft} />
 

@@ -5,7 +5,7 @@ import type { AnalyzeResponse, ApiErrorItem, ApiWarning, Process, Scenario, Sett
 import { useCalculate } from '../hooks/useCalculate';
 import { MOBILE_QUERY, useMediaQuery } from '../hooks/useMediaQuery';
 import { downloadJson, downloadText, safeFileName } from '../lib/download';
-import { buildReportMarkdown } from '../lib/reportMd';
+import { buildReportMarkdown, noChangeKind } from '../lib/reportMd';
 import { integer, money, plural } from '../lib/format';
 import {
   draftFromScenario,
@@ -55,9 +55,13 @@ interface Props {
   meta: MetaView;
   sampleScenario: boolean;
   onExit: () => void;
+  /** Сообщает приложению, есть ли несохранённая работа (изменённый сценарий или варианты). */
+  onDirty?: (dirty: boolean) => void;
 }
 
-export function Workspace({ source, process, validation, meta, sampleScenario, onExit }: Props) {
+export const LEAVE_CONFIRM = 'Сценарий To-Be изменён, а сохранённые варианты хранятся только на этой странице. Закрыть процесс и потерять изменения?';
+
+export function Workspace({ source, process, validation, meta, sampleScenario, onExit, onDirty }: Props) {
   const mobile = useMediaQuery(MOBILE_QUERY);
   const [tab, setTab] = useState<Tab>('scheme');
   const [selected, setSelected] = useState<string | null>(null);
@@ -257,6 +261,25 @@ export function Workspace({ source, process, validation, meta, sampleScenario, o
     }, 0);
   }, [selected]);
 
+  /* ---------- Защита от потери работы ---------- */
+  const dirty = Object.keys(draft.steps).length > 0 || draft.globalFactor !== null || draft.volume !== null || draft.rate !== null || variants.length > 0;
+  useEffect(() => {
+    onDirty?.(dirty);
+  }, [dirty, onDirty]);
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty]);
+  const exit = () => {
+    if (dirty && !window.confirm(LEAVE_CONFIRM)) return;
+    onExit();
+  };
+
   const selView = selected ? views.find((v) => v.step.step_id === selected) : undefined;
 
   const onTabKey = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -321,7 +344,7 @@ export function Workspace({ source, process, validation, meta, sampleScenario, o
       <HeroFx />
       <header className="ws-head">
         <div className="ws-head-main">
-          <button type="button" className="btn btn-ghost btn-sm ws-back" onClick={onExit}>
+          <button type="button" className="btn btn-ghost btn-sm ws-back" onClick={exit}>
             <IconArrowLeft />
             <span>Другой процесс</span>
           </button>
@@ -442,6 +465,7 @@ export function Workspace({ source, process, validation, meta, sampleScenario, o
               {draft.rate !== null ? <span className="muted"> (было {money(process.hourly_cost_rub)})</span> : null}
             </span>
             . Минуты на экземпляр от условий не зависят.
+            {Object.keys(ctxErrors).length ? <span className="text-bad"> Введённые условия с ошибкой не применены — показатели посчитаны по предыдущим значениям.</span> : null}
           </div>
           <button type="button" className="btn btn-sm" onClick={resetConditions}>
             <IconReset />
@@ -492,7 +516,7 @@ export function Workspace({ source, process, validation, meta, sampleScenario, o
                 )}
                 {t.id === 'analysis' && analysis ? (
                   <span className={`tab-badge ${analysis.verdict.status === 'no_changes_needed' ? 'is-good' : ''}`}>
-                    {analysis.verdict.status === 'no_changes_needed' ? <IconCheck size={12} /> : analysis.steps.filter((s) => s.signals.length).length}
+                    {analysis.verdict.status === 'no_changes_needed' ? noChangeKind(analysis) === 'process' ? <IconInfo size={12} /> : <IconCheck size={12} /> : analysis.steps.filter((s) => s.signals.length).length}
                   </span>
                 ) : null}
                 {t.id === 'variants' && variants.length ? <span className="tab-badge">{variants.length}</span> : null}
@@ -566,6 +590,13 @@ export function Workspace({ source, process, validation, meta, sampleScenario, o
                 activeId={activeVariant}
                 onSave={(name) => {
                   if (!calc.data || variants.length >= MAX_VARIANTS) return;
+                  /* Повторное нажатие: тот же сценарий подряд второй раз не сохраняем. */
+                  const last = variants[variants.length - 1];
+                  if (last && JSON.stringify(last.draft) === JSON.stringify(draft)) {
+                    setActiveVariant(last.id);
+                    flash(`Этот сценарий уже сохранён как «${last.name}»`, 'warn');
+                    return;
+                  }
                   const id = variantSeq.current++;
                   setVariants((v) => [...v, { id, name, draft, calc: calc.data! }]);
                   setActiveVariant(id);

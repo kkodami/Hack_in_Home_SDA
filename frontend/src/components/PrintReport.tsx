@@ -1,6 +1,9 @@
 import { KIND_LABEL, techName, type MetaView } from '../api/normalize';
 import type { AnalyzeResponse, CalculateResponse, Process } from '../api/types';
-import { factor, hours, integer, isNum, minutes, money, pct, plural, rate, signed } from '../lib/format';
+import { useEffect, useState } from 'react';
+import { flushSync } from 'react-dom';
+import { dateTime, factor, formulaText, hours, integer, isNum, minutes, money, pct, plural, rate, signed } from '../lib/format';
+import { DIFFERS_NOTE, differsFromSuggestion, noRecsText, SUGGESTION_TITLE, VERDICT_SCOPE_NOTE } from '../lib/reportMd';
 import type { StepView } from './stepModel';
 
 const STATE: Record<string, string> = { as_is: 'As-Is:', to_be: 'To-Be:', delta: 'Разница:' };
@@ -34,6 +37,15 @@ export function PrintReport({
     ['Трудозатраты', hours, 'monthly_labor_hours', 'ч/мес'],
     ['Стоимость труда', money, 'monthly_labor_cost_rub', '₽/мес'],
   ];
+  const differs = differsFromSuggestion(analysis, calc, views);
+  const hasRecs = views.some((v) => v.analysis && v.analysis.recommendation.kind !== 'keep');
+  /* Дата формирования обновляется в момент печати. */
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const upd = () => flushSync(() => setNow(new Date()));
+    window.addEventListener('beforeprint', upd);
+    return () => window.removeEventListener('beforeprint', upd);
+  }, []);
   return (
     <div className="print-report" aria-hidden="true">
       <header className="pr-head">
@@ -51,6 +63,7 @@ export function PrintReport({
             .
           </div>
         ) : null}
+        <div className="pr-meta">Отчёт сформирован: {dateTime(now)}</div>
         <p className="pr-engine">{(analysis?.engine ?? meta.engine).disclosure}</p>
       </header>
 
@@ -102,6 +115,11 @@ export function PrintReport({
                 <li key={i}>{r}</li>
               ))}
             </ul>
+          ) : null}
+          {differs ? (
+            <p className="pr-note">
+              {VERDICT_SCOPE_NOTE} {DIFFERS_NOTE}
+            </p>
           ) : null}
         </section>
       ) : null}
@@ -178,7 +196,9 @@ export function PrintReport({
 
       {analysis ? (
         <section>
-          <h2>Рекомендации</h2>
+          <h2>Рекомендации. {SUGGESTION_TITLE}</h2>
+          {differs && hasRecs ? <p className="pr-note">{DIFFERS_NOTE}</p> : null}
+          {!hasRecs ? <p>{noRecsText(analysis)}</p> : null}
           <ul className="pr-list">
             {views
               .filter((v) => v.analysis && v.analysis.recommendation.kind !== 'keep')
@@ -195,7 +215,7 @@ export function PrintReport({
                     {r.human_control ? ` Контроль человека: ${sentence(r.human_control)}` : ''}
                     {eh && isNum(eh.processing_min_after) && eh.processing_factor !== null ? (
                       <div className="pr-sub">
-                        Гипотеза эффекта: работа {minutes(v.step.processing_min)} → {minutes(eh.processing_min_after)} мин
+                        Гипотеза эффекта по предложению анализа: работа {minutes(v.step.processing_min)} → {minutes(eh.processing_min_after)} мин
                         {eh.waiting_factor !== null && isNum(eh.waiting_min_after) ? `, ожидание ${minutes(v.step.waiting_min)} → ${minutes(eh.waiting_min_after)} мин` : ''}
                         {isNum(eh.gross_labor_saving_rub_per_month) ? `, ≈ ${money(eh.gross_labor_saving_rub_per_month)} ₽/мес` : ''} (до пилота).
                       </div>
@@ -213,7 +233,7 @@ export function PrintReport({
           <ul className="pr-list pr-mono">
             {calc.formulas.map((f) => (
               <li key={`${f.state ?? 'all'}:${f.id}`}>
-                <span className="pr-fstate">{STATE[f.state ?? ''] ?? ''}</span> {f.expression} = {f.substitution} = {f.result === null ? 'не определено' : minutes(f.result)}
+                <span className="pr-fstate">{STATE[f.state ?? ''] ?? ''}</span> {f.expression} = {formulaText(f.substitution)} = {f.result === null ? 'не определено' : minutes(f.result)}
               </li>
             ))}
           </ul>

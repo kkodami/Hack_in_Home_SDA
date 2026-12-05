@@ -18,6 +18,7 @@ MAX_TEXT = 2000
 SCENARIO_ID_MAX = 200
 SEVERITY_ORDER = {"high": 0, "medium": 1, "low": 2}
 HUMAN_CHECK_TECH = ("ocr_llm_human_review", "llm_assistant", "classic_ml")
+STRUCTURED_DATA_CUE = "структурир"  # основа из KEYWORDS["structured"]: «структурированные данные»
 _WORD_START = r"(?<![0-9a-zа-яё])"
 
 
@@ -186,7 +187,10 @@ def _signals(f, st, totals):
             "evidence": "; ".join(parts), "metric": metric,
             "value": out(value, 4) if value is not None else None, "threshold": thr})
     med, hi = D(st["error_rate_medium"]), D(st["error_rate_high"])
-    if f["err"] is not None and f["err"] >= med and (p >= min_p or material or f["automated_reason"] == "role"):
+    # Высокая доля ошибок (≥ error_rate_high) — сигнал при любом ненулевом активном времени: и у человека, и у сервиса.
+    # Заметная (≥ error_rate_medium) — только у этапа заметного размера или у сервиса.
+    if f["err"] is not None and f["err"] >= med and ((f["err"] >= hi and p > 0) or p >= min_p or material
+                                                     or f["automated_reason"] == "role"):
         sev = "high" if f["err"] >= hi else "medium"
         thr = hi if sev == "high" else med
         signals.append({
@@ -264,7 +268,8 @@ def _why_no_signal(f, st):
     elif f["err"] < D(st["error_rate_medium"]):
         reasons.append(f"доля ошибок {pct_ru(f['err'])} < порога {pct_ru(D(st['error_rate_medium']))}")
     else:
-        reasons.append(f"доля ошибок {pct_ru(f['err'])} ≥ порога, но этап слишком мал для отдельной меры "
+        reasons.append(f"доля ошибок {pct_ru(f['err'])} ≥ порога заметной доли {pct_ru(D(st['error_rate_medium']))}, но ниже "
+                       f"порога высокой доли {pct_ru(D(st['error_rate_high']))}, а этап слишком мал для отдельной меры "
                        f"(активное время {ru(p)} мин < {ru(min_p)} мин)")
     return reasons
 
@@ -428,8 +433,22 @@ def _choose_technology(action, policy, cues, volume, st):
     if action == "data_lookup":
         if "no_api" in cues:
             return "rpa", f"в описании есть признак отсутствия API («{cues['no_api'][0]}»)", None
+        if "free_text" in cues and "structured" not in cues:
+            # Каталог: «Правила, API и интеграции» не подходят, когда вход — свободный текст.
+            return None, None, {"technology": "rules_api",
+                                "reason": f"В описании указан свободный текст («{cues['free_text'][0]}»): правила и API не "
+                                          "подходят, когда вход — свободный текст, а другой технологии для типа «"
+                                          f"{ACTION_NAME[action]}» в таблице выбора нет. Стоит уточнить, что именно "
+                                          "собирается и в каком виде приходят ответы."}
         return "rules_api", None, None
     if action == "document_analysis":
+        if STRUCTURED_DATA_CUE in cues.get("structured", ()) and "scan" not in cues:
+            # Каталог: извлечение из документов не подходит, когда данные уже приходят структурированно.
+            return None, None, {"technology": "ocr_llm_human_review",
+                                "reason": f"В описании указаны структурированные данные («{STRUCTURED_DATA_CUE}»): извлечение "
+                                          "из документов не нужно, когда данные уже приходят структурированно. Стоит "
+                                          "уточнить тип действия этапа (проверка по правилам или ввод данных) — тогда "
+                                          "подойдут правила и API."}
         return "ocr_llm_human_review", None, None
     if action == "notification":
         return "template_automation", None, None
@@ -486,7 +505,9 @@ def _ceil2(value):
 
 # ------------------------------------------------------------------ рекомендация по этапу
 
-def _recommend(f, signals, material, st, totals, process, main_bottleneck):
+def _recommend(f, signals, material, st, totals, process, main_bottleneck, keep_why=None):
+    """keep_why — необязательный словарь {индекс этапа: причина}, куда записывается, почему этап с сигналом
+    оставлен без изменений (нужно вердикту, в ответ не попадает)."""
     s = f["step"]
     action, policy, role = s["action_type"], s["automation_policy"], s["role"]
     codes = {x["code"] for x in signals}
@@ -650,9 +671,13 @@ def _recommend(f, signals, material, st, totals, process, main_bottleneck):
                 rec["arguments"].append(f"В описании есть слабые признаки ({', '.join('«' + x + '»' for x in found)}), но для "
                                         "типа «Прочее» их недостаточно: этап стоит разложить на операции, после чего "
                                         "выбор технологии можно повторить.")
-        elif f["automated"]:
+        elif f["automated_reason"] == "role":
             rec["alternatives_rejected"].append({"technology": "rules_api",
                                                  "reason": "Этап уже выполняет сервис; новая технология не нужна — нужна доработка существующей."})
+        elif f["automated"]:
+            rec["alternatives_rejected"].append({"technology": "rules_api",
+                                                 "reason": f"Ручной работы на этапе почти нет ({ru(p)} мин на экземпляр, {ru(hours)} ч/мес): "
+                                                           "автоматизировать нечего, нужен разбор причин сигнала."})
         elif rejected is not None:
             rec["alternatives_rejected"].append(rejected)
         elif dropped is not None:
@@ -744,7 +769,8 @@ def _recommend(f, signals, material, st, totals, process, main_bottleneck):
             elif not material:
                 why = "трудозатраты ниже порога существенности"
             elif rejected is not None:
-                why = "модель отклонена — см. альтернативы"
+                why = ("модель отклонена — см. альтернативы" if rejected["technology"] == "classic_ml"
+                       else "технология отклонена — см. альтернативы")
             elif dropped is not None:
                 why = "после проверки человеком экономии не остаётся"
             elif action == "other":
@@ -773,6 +799,8 @@ def _recommend(f, signals, material, st, totals, process, main_bottleneck):
             why = "после проверки человеком экономии не остаётся"
         else:
             why = "оснований для конкретной технологии недостаточно"
+        if keep_why is not None:
+            keep_why[f["index"]] = why
         rec["rationale"] = (f"Сигнал есть ({'; '.join(x['evidence'] for x in signals)}), но изменения не предлагаются: "
                             f"{why}. Этап стоит разобрать с владельцем процесса.")
         rec["risks"] = [{"title": "Трудоёмкий этап остаётся без изменений", "level": "medium",
@@ -832,10 +860,10 @@ def analyze(process, settings):
                           if any(x["code"] == "waiting_bottleneck" for x in sig)]
     main_idx = max(waiting_candidates)[2] if waiting_candidates else None
 
-    steps_out, overrides = [], []
+    steps_out, overrides, keep_why = [], [], {}
     for f, signals, material in evaluated:
         s = f["step"]
-        rec = _recommend(f, signals, material, settings, totals, process, f["index"] == main_idx)
+        rec = _recommend(f, signals, material, settings, totals, process, f["index"] == main_idx, keep_why)
         steps_out.append({
             "step_id": s["step_id"], "index": f["index"], "name": s["name"],
             "main_bottleneck": f["index"] == main_idx,
@@ -869,7 +897,7 @@ def analyze(process, settings):
     }
     effect = calc.compute(process, scenario)
     priority = _implementation_priority(steps_out, totals)
-    verdict = _verdict(process, steps_out, facts, totals, settings, effect, priority)
+    verdict = _verdict(process, steps_out, facts, totals, settings, effect, priority, keep_why)
     return {
         "engine": dict(ENGINE),
         "settings": dict(settings),
@@ -996,38 +1024,110 @@ def _observations(steps_out, facts, totals, st, priority=None):
     return obs
 
 
-def _verdict(process, steps_out, facts, totals, st, effect, priority=None):
+def _process_issues(steps_out, facts, totals, st):
+    """Проблемы уровня процесса, которые не видны по отдельным этапам. Новых порогов нет: используются
+    min_waiting_min, min_waiting_share_pct и high_monthly_hours. → [(короткая формулировка, наблюдение | None)]."""
+    issues = []
+    n = totals["n"]
+    # 1. Ожидание — большая часть цикла, но размазано по этапам (то же условие, что у наблюдения в _observations).
+    if totals["c"] > 0 and totals["w"] > 0 and n > 1:
+        wshare = CTX.multiply(CTX.divide(totals["w"], totals["c"]), HUNDRED)
+        has_wait = any(sg["code"] == "waiting_bottleneck" for x in steps_out for sg in x["signals"])
+        top = max(facts, key=lambda f: (f["w"], -f["index"]))
+        if (wshare >= 50 and not has_wait and totals["w"] >= D(st["min_waiting_min"])
+                and top["waiting_share"] < D(st["min_waiting_share_pct"])):
+            issues.append((f"ожидание — {ru(wshare)}% цикла ({ru(totals['w'])} из {ru(totals['c'])} мин), оно распределено "
+                           "по этапам без выраженного узкого места", None))
+    # 2. Ручная работа, которую можно менять, по отдельности ниже порогов, а в сумме — крупный объём.
+    #    Не считаются: этапы сервиса, политика «только вручную», согласование и экспертная оценка (ответственные решения).
+    big_h = D(st["high_monthly_hours"])
+    group = [f for f, x in zip(facts, steps_out)
+             if f["automated_reason"] != "role" and f["step"]["automation_policy"] != "manual_only"
+             and f["step"]["action_type"] not in ("approval", "expert_judgment")
+             and x["recommendation"]["kind"] == "keep"]
+    hours = calc.dsum(f["hours"] for f in group) if group else ZERO
+    if group and hours > 0 and hours >= big_h:
+        k = len(group)
+        short = (f"ручная работа {k} {_plural(k, 'этапа', 'этапов', 'этапов')} без отдельного предложения в сумме даёт "
+                 f"{ru(hours)} ч/мес ≥ порога крупного этапа {ru(big_h)} ч/мес")
+        names = [f"«{f['step']['name']}»" for f in group]
+        shown = ", ".join(names[:6]) + (f" и ещё {len(names) - 6}" if len(names) > 6 else "")
+        obs = (f"Ручная работа, для которой не предложено изменений, в сумме даёт {ru(hours)} ч/мес ≥ порога крупного этапа "
+               f"{ru(big_h)} ч/мес ({k} {_plural(k, 'этап', 'этапа', 'этапов')}: {shown}; этапы сервиса, политика «только "
+               "вручную», согласование и экспертная оценка не считаются). Правила не подобрали для этой работы технологию "
+               "(операция короткая, тип «Прочее» или проверка человеком не оставляет экономии), поэтому точечных "
+               "предложений нет; её стоит разобрать целиком с владельцем процесса: объединение соседних операций одного "
+               "исполнителя, декомпозиция этапов типа «Прочее», общий источник данных для однотипных действий. Это "
+               "изменение маршрута процесса, а не множитель для отдельного этапа.")
+        issues.append((short, obs))
+    return issues
+
+
+def _verdict(process, steps_out, facts, totals, st, effect, priority=None, keep_why=None):
     n = len(steps_out)
     flagged = [x for x in steps_out if x["signals"]]
+    # Вердикт «предложены улучшения» — только если хотя бы для одного этапа что-то предложено (kind ≠ keep).
+    proposed = [x for x in steps_out if x["recommendation"]["kind"] != "keep"]
+    noted = [x for x in flagged if x["recommendation"]["kind"] == "keep"]  # сигнал есть, предложения нет
+    keep_why = keep_why or {}
     automated = sum(1 for f in facts if f["automated_reason"] == "role")
-    known_err = [(f["err"], f["step"]) for f in facts if f["err"] is not None]
+    known_err = [(f["err"], f) for f in facts if f["err"] is not None]
     if known_err:
-        max_err, max_step = max(known_err, key=lambda x: x[0])
-        err_text = (f"Максимальная доля ошибок {pct_ru(max_err)} (этап «{max_step['name']}») ниже порога "
-                    f"{pct_ru(D(st['error_rate_medium']))}.")
+        max_err, max_f = max(known_err, key=lambda x: x[0])
+        max_step = max_f["step"]
+        if max_err < D(st["error_rate_medium"]):
+            err_text = (f"Максимальная доля ошибок {pct_ru(max_err)} (этап «{max_step['name']}») ниже порога "
+                        f"{pct_ru(D(st['error_rate_medium']))}.")
+        else:
+            err_text = (f"Максимальная доля ошибок {pct_ru(max_err)} (этап «{max_step['name']}») ≥ порога заметной доли "
+                        f"{pct_ru(D(st['error_rate_medium']))}, но ниже порога высокой доли {pct_ru(D(st['error_rate_high']))}, "
+                        f"а этап слишком мал для отдельной меры ({ru(max_f['p'])} мин, {ru(max_f['hours'])} ч/мес).")
     else:
         err_text = "Доля ошибок не указана ни для одного этапа (нет данных — сигнал не оценивается)."
     hours_total = CTX.divide(CTX.multiply(totals["volume"], totals["p"]), SIXTY)
     observations = _observations(steps_out, facts, totals, st, priority)
-    if not flagged:
+    if not proposed:
+        issues = _process_issues(steps_out, facts, totals, st)
+        observations = observations + [o for _, o in issues if o]
+        title = "Изменения не требуются"
         auto_text = ("все этапы выполняет сервис" if automated == n else
                      f"{automated} {_of_steps(n)} уже выполняет сервис" if automated else "автоматизированных этапов нет")
+        times_text = f"{ru(totals['p'])} мин работы и {ru(totals['w'])} мин ожидания на экземпляр, {auto_text}"
+        noted_idx = {x["index"] for x in noted}
         if totals["p"] == 0 and totals["w"] == 0:
             summary = (f"У всех {n} этапов нулевые времена: оптимизировать нечего, доли и проценты не определены. "
                        "Если нули — пропуск в данных, заполните фактические времена и повторите анализ.")
             reasons = ["Активное время 0 мин и ожидание 0 мин на экземпляр — ни один порог не может быть превышен.",
                        err_text]
         else:
-            summary = (f"Процесс уже эффективен: {ru(totals['p'])} мин работы и {ru(totals['w'])} мин ожидания на экземпляр, "
-                       f"{auto_text}, ни один этап не превышает порогов. Технология без сигнала была бы оптимизацией "
-                       "ради оптимизации, поэтому предлагаемый To-Be совпадает с As-Is.")
+            if issues:
+                title = "Изменения этапов не предлагаются, но есть проблемы уровня процесса"
+                summary = (f"Отдельных этапов-кандидатов на изменение нет ({times_text}), поэтому предлагаемый To-Be "
+                           f"совпадает с As-Is. Но назвать процесс эффективным нельзя: {'; '.join(i for i, _ in issues)}. "
+                           "Это вопрос организации процесса в целом (маршрут, передачи между этапами, объединение "
+                           "операций), а не технологии для отдельного этапа — см. наблюдения.")
+            elif noted:
+                k = len(noted)
+                summary = (f"Процесс уже эффективен: {times_text}. Сигнал есть у {k} {_of_steps(n)}, но менять "
+                           f"{'этот этап' if k == 1 else 'эти этапы'} нельзя или нечем (см. причины); остальные этапы "
+                           "порогов не превышают. Технология без оснований была бы оптимизацией ради оптимизации, "
+                           "поэтому предлагаемый To-Be совпадает с As-Is.")
+            else:
+                summary = (f"Процесс уже эффективен: {times_text}, ни один этап не превышает порогов. Технология без "
+                           "сигнала была бы оптимизацией ради оптимизации, поэтому предлагаемый To-Be совпадает с As-Is.")
             max_w = max(facts, key=lambda f: (f["w"], -f["index"]))
             human = [f for f in facts if f["automated_reason"] != "role"]
             reasons = []
+            for x in noted:
+                sig = ", ".join(f"«{sg['title'].lower()}»" for sg in x["signals"])
+                why = keep_why.get(x["index"], "оснований для конкретной технологии недостаточно")
+                reasons.append(f"Этап «{x['name']}» ({x['step_id']}) заметен — {sig}: {x['signals'][0]['evidence']}. "
+                               f"Изменения для него не предлагаются: {why}.")
             if human:
                 max_p = max(human, key=lambda f: (f["p"], -f["index"]))
-                reasons.append(f"Самый трудоёмкий этап с участием человека — «{max_p['step']['name']}» "
-                               f"({ru(max_p['p'])} мин, {ru(max_p['hours'])} ч/мес): {_why_no_signal(max_p, st)[0]}.")
+                if max_p["index"] not in noted_idx:
+                    reasons.append(f"Самый трудоёмкий этап с участием человека — «{max_p['step']['name']}» "
+                                   f"({ru(max_p['p'])} мин, {ru(max_p['hours'])} ч/мес): {_why_no_signal(max_p, st)[0]}.")
             if automated:
                 svc_h = calc.dsum(f["hours"] for f in facts if f["automated_reason"] == "role")
                 reasons.append(f"Этапы сервиса дают {ru(svc_h)} из {ru(hours_total)} ч/мес условных трудозатрат: это машинное "
@@ -1041,9 +1141,9 @@ def _verdict(process, steps_out, facts, totals, st, effect, priority=None):
             reasons.append(err_text)
         reasons.append(f"Уже автоматизировано этапов: {automated} из {n}.")
         reasons.extend(observations)
-        return {"status": "no_changes_needed", "title": "Изменения не требуются",
+        return {"status": "no_changes_needed", "title": title,
                 "summary": summary, "reasons": reasons, "observations": observations,
-                "flagged_steps": [], "main_bottleneck_step_id": None}
+                "flagged_steps": [x["step_id"] for x in noted], "main_bottleneck_step_id": None}
 
     kinds = {}
     for x in flagged:
@@ -1057,9 +1157,11 @@ def _verdict(process, steps_out, facts, totals, st, effect, priority=None):
         kind_ru = {"automate": "автоматизация", "assist": "технология с проверкой человеком",
                    "organizational": "организационные меры", "keep": "без изменений"}[r["kind"]]
         reasons.append(f"«{x['name']}» ({x['step_id']}): {sig} → {kind_ru}"
-                       + (f" ({tech})" if r["kind"] in ("automate", "assist") else "") + ".")
+                       + (f" ({tech})" if r["kind"] in ("automate", "assist") else "")
+                       + (f": {keep_why[x['index']]}" if r["kind"] == "keep" and x["index"] in keep_why else "") + ".")
     reasons.extend(observations)
-    parts = [f"Сигналы найдены у {len(flagged)} {_of_steps(n)}."]
+    parts = [f"Сигналы найдены у {len(flagged)} {_of_steps(n)}"
+             + (f", изменения предложены для {len(proposed)} из них." if noted else ".")]
     if main is not None:
         parts.append(f"Главное узкое место — ожидание на этапе «{main['name']}»: {ru(D(str(main['facts']['waiting_min'])))} мин, "
                      f"{ru(D(str(main['facts']['waiting_share_pct'])))}% всего ожидания; мера — "
@@ -1085,13 +1187,14 @@ def _verdict(process, steps_out, facts, totals, st, effect, priority=None):
         parts.append("Предлагаемый сценарий не меняет времена: найденные сигналы (ошибки, крупные ручные этапы) "
                      "требуют разбора причин с владельцем процесса, их эффект в минутах не оценивается.")
     return {"status": "improvements_suggested",
-            "title": _verdict_title(kinds, len(flagged), n),
+            "title": _verdict_title(kinds, len(proposed), n, len(noted)),
             "summary": " ".join(parts), "reasons": reasons, "observations": observations,
             "flagged_steps": [x["step_id"] for x in flagged],
             "main_bottleneck_step_id": main["step_id"] if main else None}
 
 
-def _verdict_title(kinds, flagged, n):
+def _verdict_title(kinds, proposed, n, noted=0):
+    """Счётчик заголовка — этапы, для которых что-то предложено; этап с сигналом без предложения считается отдельно."""
     tech = len(kinds.get("automate", [])) + len(kinds.get("assist", []))
     org = len(kinds.get("organizational", []))
     parts = []
@@ -1100,7 +1203,10 @@ def _verdict_title(kinds, flagged, n):
     if org:
         parts.append(f"организационные меры — {org}")
     tail = f" ({', '.join(parts)})" if parts else ""
-    return f"Предложены улучшения: сигналы у {flagged} {_of_steps(n)}{tail}"
+    if noted:
+        return (f"Предложены улучшения: изменения у {proposed} {_of_steps(n)}{tail}; ещё у {noted} — сигнал без "
+                "предложения")
+    return f"Предложены улучшения: сигналы у {proposed} {_of_steps(n)}{tail}"
 
 
 def effect_as(effect, key):
