@@ -1,12 +1,12 @@
-# AI Process Architect — единый контракт (источник истины для бэкенда и фронтенда)
+# AI Process Architect — спецификация API и правил
 
-Хакатон Hack iN Home 2026, кейс Альфа-Банка. Условие: `docs/task.pdf`. Данные и правила организаторов: `data/` (README, CALCULATION_RULES, TO_BE_RULES, FIELD_GUIDE, TESTS_PUBLIC, обе JSON Schema, P001–P003, сценарий, эталонные метрики). **Правила из `data/*.md` обязательны и важнее этого файла при расхождении.**
+Хакатон Hack iN Home 2026, кейс «AI Process Architect». Условие: `docs/task.pdf`. Данные и правила организаторов: `data/` (README, CALCULATION_RULES, TO_BE_RULES, FIELD_GUIDE, TESTS_PUBLIC, обе JSON Schema, P001–P003, сценарий, эталонные метрики). **Правила из `data/*.md` обязательны и важнее этого файла при расхождении.**
 
 Версия движка: `2.0.0` (`architect/__init__.py`, отдаётся в `/health`, `/meta`, `/selfcheck`).
 
-## 0. Принципы (за них дают или снимают баллы)
+## 0. Принципы
 
-1. Никаких зашитых ответов: всё считается из входного JSON. На защите дадут незнакомый процесс.
+1. Никаких зашитых ответов: всё считается из входного JSON. Решение обязано работать на незнакомом процессе.
 2. Детерминизм: одинаковый вход → побайтно одинаковый ответ. Никакого random, времени, порядка словарей.
 3. Ядро (валидация, анализ, расчёт, экономика, перестройка, самопроверка) — раскрытые правила, без языковой модели. Необязательный слой ИИ (§2.11) только готовит черновик процесса из текста и пересказывает уже посчитанные факты; он ничего не считает, а всё, что он вернул, проходит штатную валидацию и сверку чисел.
 4. «Не менять» — полноценный результат. Проблема выдаётся только при выполнении порога **и** условия существенности.
@@ -72,7 +72,27 @@ HTTP-коды:
 ### 2.1 `GET /health` → `{ "ok": true, "version": "2.0.0" }`
 
 ### 2.2 `GET /meta`
-Справочник: `engine` (`mode: "rules"`, `llm_used: false`, `disclosure`), `technologies` (id, название, описание, когда уместна, когда нет, типичные риски, `is_ai`), `action_types`, `policies`, `settings` (пороги: ключ, значение по умолчанию, `min`, `max`, единица, заголовок, описание), `default_settings`, `signals` (правило и важность каждого сигнала текстом), `rules` (`automated_roles`, `automated_if_processing_below_min` и текстовое правило `automated_rule`, `routine_action_types`, `description_keywords` с `description_keyword_exclusions` и `keyword_groups_by_technology`, `default_processing_factors` с основанием `basis` и `processing_factor_note`, `small_effect_hours_multiplier`, `waiting_factor` (единый 0.9; прежние ключи `waiting_factor_automated`/`waiting_factor_manual` сохранены с тем же значением) с `waiting_factor_basis` и `waiting_factor_rule`, `human_role_words` и `human_role_examples` — исключения для ролей-людей, `implementation_program` с `implementation_program_rule`) — всё берётся из `architect/catalog.py` без захардкоженных копий, `formulas`, `calculation_notes`, `limits`, `ai_limits` (лимиты слоя ИИ, см. 2.11), `csv_columns`.
+Справочник. Всё берётся из `architect/catalog.py`, без захардкоженных копий. Разделы ответа:
+
+- `engine` — `mode: "rules"`, `llm_used: false`, `disclosure`;
+- `technologies` — id, название, описание, когда уместна, когда нет, типичные риски, `is_ai`;
+- `action_types`, `policies`;
+- `settings` — пороги: ключ, значение по умолчанию, `min`, `max`, единица, заголовок, описание; `default_settings`;
+- `signals` — правило и важность каждого сигнала текстом;
+- `rules` — правила анализа, см. ниже;
+- `formulas`, `calculation_notes`, `limits`, `csv_columns`;
+- `ai_limits` — лимиты слоя ИИ, см. 2.11.
+
+Состав `rules`:
+
+- `automated_roles`, `automated_if_processing_below_min` и текстовое правило `automated_rule`;
+- `human_role_words` и `human_role_examples` — исключения для ролей-людей;
+- `routine_action_types`;
+- `description_keywords` с `description_keyword_exclusions` и `keyword_groups_by_technology`;
+- `default_processing_factors` с основанием `basis` и `processing_factor_note`;
+- `small_effect_hours_multiplier`;
+- `waiting_factor` — единый 0.9 — с `waiting_factor_basis` и `waiting_factor_rule`; прежние ключи `waiting_factor_automated` и `waiting_factor_manual` сохранены с тем же значением;
+- `implementation_program` с `implementation_program_rule`.
 
 ### 2.3 Примеры
 `GET /samples` → `{ ok, samples: [ {id, name, description, steps_count, has_scenario} ] }`; `GET /samples/{id}` → процесс; `GET /samples/{id}/scenario` — для P001 отдаёт `scenario_P001_to_be.json`, для остальных 404 `samples.no_scenario`. Только из белого списка файлов `data/processes/*.json`, прошедших валидацию при старте; `id` сверяется со списком, путь из запроса никогда не склеивается с файловой системой.
@@ -109,7 +129,7 @@ HTTP-коды:
   "suggested_scenario": <сценарий по to_be.schema.json>,
   "suggested_effect": { "to_be": <Kpi>, "delta": <Delta>, "status": "hypothesis", "note": "…" },
   "implementation_priority": { "status": "hypothesis", "technology_steps": 3, "total_gross_labor_saving_rub_per_month": 502000,
-      "start_with": ["s2", "s1", "s3"],
+      "start_with": ["s2", "s3", "s1"],
       "items": [ { "rank": 1, "step_id": "s2", "name": "…", "technology": "…", "technology_name": "…",
                    "monthly_labor_hours_saved": 150, "gross_labor_saving_rub_per_month": 180000,
                    "share_of_saving_pct": 35.86, "start_with": true } ],
@@ -153,7 +173,10 @@ HTTP-коды:
 1. Схема `to_be.schema.json`. «И значение, и множитель» — код `scenario.both_value_and_factor`, сообщение прямо говорит: «для одного показателя укажите либо прямое значение, либо множитель». Отсутствие обязательного assumption — `scenario.missing_assumption`; пустой `rationale` — `scenario.blank_rationale`.
 2. `process_id` совпадает (`scenario.process_mismatch`); каждый `step_id` существует (`scenario.unknown_step`); нет дублей (`scenario.duplicate_step`).
 3. Политики: `manual_only` → технология только `manual`/`none` (`policy.manual_only_technology`); итоговое активное время не меньше исходного (`policy.manual_only_processing_reduced`); ожидание менять можно при наличии `waiting_assumption`. `human_review` + технология не из {`manual`,`none`} → обязателен `human_control` (`policy.human_control_required`).
-4. Предупреждения: `warn.time_increased`, `warn.factor_above_one`, `warn.waiting_reduced_without_technology` (на этапе с `manual`/`none` ожидание уменьшено, но `waiting_assumption` не выглядит отдельным допущением: совпадает с `rationale` или `processing_assumption` после нормализации регистра и знаков либо короче трёх слов; само сокращение ожидания по отдельному организационному допущению — требование правил, а не повод для предупреждения, поэтому на предложенных движком сценариях его нет; смысл текста проверяет человек), `warn.technology_without_effect`, `warn.llm_assistant_without_human_control` (`llm_assistant` на этапе `allow` без `human_control`: правила организаторов требуют контроль только для `human_review`, поэтому это предупреждение, а не отказ, — но помощник не принимает автономных решений, результат проверяет человек).
+4. Предупреждения (не блокируют):
+   - `warn.time_increased`, `warn.factor_above_one`, `warn.technology_without_effect`.
+   - `warn.waiting_reduced_without_technology` — на этапе с `manual`/`none` ожидание уменьшено, но `waiting_assumption` не выглядит отдельным допущением: совпадает с `rationale` или `processing_assumption` после нормализации регистра и знаков либо короче трёх слов. Само сокращение ожидания по отдельному организационному допущению — требование правил, а не повод для предупреждения, поэтому на предложенных движком сценариях его нет. Смысл текста проверяет человек.
+   - `warn.llm_assistant_without_human_control` — `llm_assistant` на этапе `allow` без `human_control`. Правила организаторов требуют контроль только для `human_review`, поэтому это предупреждение, а не отказ. Но помощник не принимает автономных решений, результат проверяет человек.
 
 Ошибки схемы не скрывают нарушений политик: пункты 2–4 выполняются для тех записей `step_overrides[i]`, в которых нет ошибок схемы и лимитов (записи с такими ошибками пропускаются), `process_id` сверяется, если он сам прошёл схему. Если ошибка относится ко всему массиву `step_overrides` или сценарий — не объект, проверяются только схема и лимиты. В сообщениях политики и технологии названы по-русски («только вручную», «Правила, API и интеграции»); коды и пути — машинные.
 
@@ -340,7 +363,7 @@ HTTP-коды:
 ### 4.5 Вердикт
 `no_changes_needed`, если ни у одного шага нет сигналов: объяснение с цифрами (активное время и ожидание процесса, самый трудоёмкий ручной этап и почему он ниже порогов, доля машинного времени сервисов, наибольшее ожидание, максимум ошибок, число уже автоматизированных этапов). Иначе `improvements_suggested` с перечнем этапов, видов мер, главным узким местом и итогом предлагаемого сценария как гипотезы. `observations` — наблюдения уровня процесса: ожидание ≥ 50 % цикла (распределённое или сосредоточенное), все этапы `manual_only`, программа внедрения: если одна технология предложена для ≥ 8 этапов, или для ≥ 60 % этапов (при ≥ 3 этапах), или для ≥ 4 соседних этапов подряд — это одна программа для цепочки, а не N отдельных проектов, эффект суммируется как гипотеза, начинать с 2–3 этапов с наибольшим вкладом (они перечислены). Пороги — `PROGRAM_RULES` в `catalog.py`, раскрыты в `/meta` (`rules.implementation_program`); приоритет по вкладу — поле `implementation_priority`.
 
-## 5. Безопасность (обязательно)
+## 5. Безопасность
 
 - Слои запроса (снаружи внутрь): **заголовки безопасности → CORS → лимиты → приложение**. Поэтому заголовки есть на каждом ответе, включая CORS-preflight, 413, 429 и 500; необработанная ошибка превращается во внешнем слое в 500 единого формата без подробностей.
 - Лимит тела 256 КБ, проверка до разбора: по `Content-Length` и по фактическому объёму (chunked) — 413. Некорректный `Content-Length` — 400.
@@ -359,7 +382,7 @@ HTTP-коды:
 
 ## 6. Тесты бэкенда (pytest)
 
-Обязательны все P01–P16 из `data/TESTS_PUBLIC.md`, сверка с `expected_public_metrics.json` с допуском 0.01, плюс: детерминизм (два вызова → одинаковые байты, в том числе 100 одинаковых запросов), неизменность входа на всех маршрутах, P003 → `no_changes_needed`, ни одной автоматизации на `manual_only` для P001–P003, `suggested_scenario` каждого примера проходит валидацию сценария, синтетические процессы из 30 шагов и из 1 шага, нулевые времена (проценты `null`), лимит тела, заголовки безопасности, экономика, перестройка, самопроверка, слой ИИ без сети (подменный клиент), разбор враждебного ввода.
+Покрыты все P01–P16 из `data/TESTS_PUBLIC.md`, сверка с `expected_public_metrics.json` с допуском 0.01, плюс: детерминизм (два вызова → одинаковые байты, в том числе 100 одинаковых запросов), неизменность входа на всех маршрутах, P003 → `no_changes_needed`, ни одной автоматизации на `manual_only` для P001–P003, `suggested_scenario` каждого примера проходит валидацию сценария, синтетические процессы из 30 шагов и из 1 шага, нулевые времена (проценты `null`), лимит тела, заголовки безопасности, экономика, перестройка, самопроверка, слой ИИ без сети (подменный клиент), разбор враждебного ввода.
 
 Фактический прогон (`.venv/bin/python -m pytest -q`, Python 3.12.15, macOS 26.7.1 arm64): **365 passed, 1556 subtests passed за 2,89 с**, одно предупреждение об устаревании в `starlette.testclient`.
 
