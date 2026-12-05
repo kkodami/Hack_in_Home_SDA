@@ -13,6 +13,10 @@
 
 Живой стенд: https://process-architect.2-29-175-152.sslip.io
 
+Презентация: [docs/presentation/AI_Process_Architect.pdf](docs/presentation/AI_Process_Architect.pdf)
+
+Ролик о продукте (1 минута): https://process-architect.2-29-175-152.sslip.io/media/AI_Process_Architect_promo.mp4
+
 ## Быстрый запуск
 
 Нужен Python 3.10+ (разработка и тесты — 3.12; установка зависимостей проверена также на 3.15). Node.js для запуска не нужен: собранный интерфейс уже лежит в `static/`. Интернет нужен только для установки зависимостей (и для страницы `/docs`, которая берёт Swagger UI с CDN).
