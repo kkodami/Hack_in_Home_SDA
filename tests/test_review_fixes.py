@@ -433,8 +433,8 @@ def test_model_mode_policy_floor_from_source_text():
 
 def test_source_floor_skips_ambiguous_names():
     segs = text_parser.source_segments("Проверка — только вручную\nПроверка — оператор\n")
-    assert llm._source_floor("Проверка", segs) is None
-    assert llm._source_floor("Ввод", segs) is None  # короткое и не найдено
+    assert llm._source_floor("Проверка", segs) == (False, None)
+    assert llm._source_floor("Ввод", segs) == (False, None)  # короткое и не найдено
 
 
 def test_limits_configured_from_env_after_dotenv(monkeypatch):

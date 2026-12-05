@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, type ReactNode } from 'react';
 import { KIND_LABEL, techName, toList, type MetaView } from '../api/normalize';
 import { TECHNOLOGIES, type StepFacts, type StepOverride, type Technology } from '../api/types';
-import { factor, hours, isNum, minutes, money, pct, rate } from '../lib/format';
+import { factor, hours, isNum, minutes, money, numToInput, pct, rate } from '../lib/format';
 import { ASSUMPTION_DRAFT, AUTOMATION_FREE, emptyMetric, RATIONALE_DRAFT, type MetricDraft, type Mode, type StepDraft } from '../lib/scenario';
 import { Field, Seg } from './common';
 import { IconAlert, IconApply, IconChevronDown, IconClose, IconEye, IconLock, IconPersonCheck, IconReset } from './Icons';
@@ -517,7 +517,7 @@ function MetricEditor({
           onChange({
             ...m,
             mode,
-            input: mode === m.mode ? m.input : mode === 'factor' ? '1' : mode === 'value' ? String(base).replace('.', ',') : '',
+            input: mode === m.mode ? m.input : mode === 'factor' ? '1' : mode === 'value' ? numToInput(base) : '',
             /* Своё время без объяснения блокировало бы пересчёт: подставляем редактируемый черновик допущения. */
             assumption: mode !== 'unchanged' && !m.assumption.trim() ? ASSUMPTION_DRAFT : m.assumption,
           })

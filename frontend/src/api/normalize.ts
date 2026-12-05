@@ -1,3 +1,4 @@
+import { dict } from '../lib/dict';
 import type { Engine, MetaFormula, MetaResponse, MetaTechnology, MetaThreshold, Technology } from './types';
 
 /** Нормализованный справочник, удобный для интерфейса. */
@@ -47,7 +48,8 @@ const FALLBACK_ENGINE: Engine = {
 };
 
 function namedMap(src: unknown, fallback: Record<string, string>): Record<string, string> {
-  const out: Record<string, string> = { ...fallback };
+  /* Без прототипа: неизвестный ключ вроде «constructor» не должен находить свойства Object. */
+  const out = dict(fallback);
   if (Array.isArray(src)) {
     for (const it of src) {
       if (it && typeof it === 'object' && 'id' in it) {
@@ -68,7 +70,7 @@ function namedMap(src: unknown, fallback: Record<string, string>): Record<string
 }
 
 function techMap(src: unknown): Record<string, MetaTechnology> {
-  const out: Record<string, MetaTechnology> = {};
+  const out = dict<MetaTechnology>();
   for (const [id, name] of Object.entries(FALLBACK_TECH)) out[id] = { id: id as Technology, name };
   const put = (id: string, v: Record<string, unknown>) => {
     out[id] = {
@@ -153,7 +155,7 @@ export function normalizeMeta(m: MetaResponse | null): MetaView {
 
 export function techName(meta: MetaView, id: string | null | undefined): string {
   if (!id) return 'Не назначена';
-  return meta.technologies[id]?.name ?? FALLBACK_TECH[id] ?? id;
+  return meta.technologies[id]?.name ?? id;
 }
 
 export function toList(x: unknown): string[] {

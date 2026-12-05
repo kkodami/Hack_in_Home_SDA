@@ -498,7 +498,7 @@ def _grounded_plain(value, nums):
 
 
 def _source_floor(name, segments):
-    """Минимальная политика по исходному тексту пользователя для этапа, который модель назвала name.
+    """(найдена ли строка, минимальная политика) по исходному тексту пользователя для этапа, который модель назвала name.
 
     Строка исходного текста находится, только если название этапа встречается ровно в одной строке (иначе
     сопоставление ненадёжно и проверка пропускается). Из найденной строки берутся явные указания («только вручную»,
@@ -506,14 +506,32 @@ def _source_floor(name, segments):
     упоминание соседнего этапа («после согласования») не ужесточало политику ложно."""
     key = " ".join(name.casefold().replace("ё", "е").split())
     if len(key) < 5:
-        return None
+        return False, None
     hits = [seg for seg in segments if key in " ".join(seg.casefold().replace("ё", "е").split())]
     if len(hits) != 1:
-        return None
-    seg = hits[0]
+        return False, None
+    return True, _segment_floor(hits[0])
+
+
+def _segment_floor(seg):
+    """Минимальная политика по одной строке исходного текста: явное указание и ключевые слова названия."""
     head = text_parser.segment_name(seg)
     _, kw_floor, _ = text_parser.classify(head)
     return text_parser.stricter(kw_floor, text_parser.explicit_policy(seg))
+
+
+def _unmatched_floor(index, total, parsed, segments):
+    """Запасная проверка, когда название от модели не нашлось в исходном тексте (модель переименовала этап).
+
+    Возвращает (политика, уверенно ли сопоставление). Если резервный разбор текста выделил столько же этапов,
+    сколько вернула модель, этап берётся по порядку. Иначе сопоставить нельзя — берётся самое строгое явное
+    указание из всего текста: запрет автоматизации, написанный человеком, не должен потеряться из-за переименования."""
+    if len(parsed) == total:
+        return parsed[index].get("automation_policy"), True
+    strict = None
+    for seg in segments:
+        strict = text_parser.stricter(strict, text_parser.explicit_policy(seg))
+    return strict, False
 
 
 def sanitize_draft(raw, text, defaults):
@@ -524,6 +542,10 @@ def sanitize_draft(raw, text, defaults):
     nums = _source_numbers(text, defaults)
     minute_grounds = _MinuteGrounds(nums)
     segments = text_parser.source_segments(text)
+    try:
+        parsed_steps = (text_parser.parse_text(text, defaults)[0] or {}).get("steps") or []
+    except Exception:  # резервный разбор — только подсказка для сопоставления, его сбой не должен ломать черновик
+        parsed_steps = []
 
     def need(path, question, assumed=None):
         unresolved.append({"path": path, "question": clip(question, 300), "assumed": assumed})
@@ -574,9 +596,18 @@ def sanitize_draft(raw, text, defaults):
             need(f"{base}.action_type", f"Этап «{name}»: подтвердите тип действия.", action)
 
         floor = text_parser.policy_floor(action, name, desc)
-        src_floor = _source_floor(name, segments)
+        src_sure, src_floor = _source_floor(name, segments)
+        if not src_sure:
+            src_floor, src_sure = _unmatched_floor(i, len(steps_raw), parsed_steps, segments)
         if src_floor is not None and text_parser.POLICY_RANK[src_floor] > text_parser.POLICY_RANK[floor]:
-            notes.append(f"Этап «{name}»: по исходному тексту этапа минимальная политика — {policy_ru(src_floor)}.")
+            if src_sure:
+                notes.append(f"Этап «{name}»: по исходному тексту этапа минимальная политика — {policy_ru(src_floor)}.")
+            else:
+                notes.append(f"Этап «{name}»: в исходном тексте есть ограничение автоматизации ({policy_ru(src_floor)}), "
+                             "но однозначно сопоставить его с этапом не удалось — ограничение применено к этапу.")
+                need(f"{base}.automation_policy",
+                     f"Этап «{name}»: в тексте есть ограничение «{policy_ru(src_floor)}», но неясно, к какому этапу "
+                     "оно относится. Подтвердите политику этапа.", src_floor)
             floor = src_floor
         policy = s.get("automation_policy")
         if policy not in POLICY_IDS:
