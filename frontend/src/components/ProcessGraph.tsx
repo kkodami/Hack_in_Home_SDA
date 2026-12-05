@@ -24,17 +24,20 @@ import type { Scale, StepView } from './stepModel';
 const NODE_W = 248;
 const GAP_X = 48;
 /** Высоты рядов фиксированы в CSS (.gnode-asis / .gnode-tobe), поэтому узлы одного ряда выровнены. */
-const ASIS_H = 186;
+const ASIS_H = 158;
 const TOBE_H = 160;
-const ROW_GAP = 56;
+const ROW_GAP = 20;
 const ROW_Y = ASIS_H + ROW_GAP;
 const LABEL_X = -168;
 /** Отступ полотна вокруг содержимого, px экрана. */
-const PAD = 20;
-/** Ниже этого масштаба текст узлов перестаёт читаться — дальше схема прокручивается по горизонтали. */
-const READABLE_ZOOM = 0.62;
+const PAD = 12;
+/**
+ * Ниже этого масштаба текст узлов перестаёт читаться (название этапа 13 px × 0,93 ≈ 12 px) —
+ * длинная схема не ужимается, а прокручивается по горизонтали. «Уместить» показывает её целиком.
+ */
+const READABLE_ZOOM = 0.93;
 /** Крупнее не увеличиваем даже короткие процессы — узлы выглядят одинаково на любых данных. */
-const MAX_BASE_ZOOM = 0.9;
+const MAX_BASE_ZOOM = 1;
 
 type StepNodeData = {
   view: StepView;

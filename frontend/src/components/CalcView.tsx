@@ -245,13 +245,19 @@ export function CalcView(p: Props) {
                   <td data-label="">Итого на экземпляр</td>
                   <td />
                   <td data-label="Работа, мин" className="num">
-                    {minutes(c.as_is.active_minutes)} → <b>{minutes(c.to_be.active_minutes)}</b>
+                    <span className="tf-val">
+                      {minutes(c.as_is.active_minutes)} → <b>{minutes(c.to_be.active_minutes)}</b>
+                    </span>
                   </td>
                   <td data-label="Ожидание, мин" className="num">
-                    {minutes(c.as_is.waiting_minutes)} → <b>{minutes(c.to_be.waiting_minutes)}</b>
+                    <span className="tf-val">
+                      {minutes(c.as_is.waiting_minutes)} → <b>{minutes(c.to_be.waiting_minutes)}</b>
+                    </span>
                   </td>
                   <td data-label="Цикл">
-                    цикл {minutes(c.as_is.cycle_minutes)} → <b>{minutes(c.to_be.cycle_minutes)}</b> мин; {hours(c.to_be.monthly_labor_hours)} ч/мес при {integer(c.context.monthly_volume)} экз.
+                    <span className="tf-val">
+                      цикл {minutes(c.as_is.cycle_minutes)} → <b>{minutes(c.to_be.cycle_minutes)}</b> мин; {hours(c.to_be.monthly_labor_hours)} ч/мес при {integer(c.context.monthly_volume)} экз.
+                    </span>
                   </td>
                 </tr>
               </tfoot>

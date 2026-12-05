@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiFailure, unwrapProcess } from './api/client';
 import { normalizeMeta, type MetaView } from './api/normalize';
 import type { Process, SampleInfo, ValidateProcessResponse } from './api/types';
 import { CsvImportModal } from './components/CsvImportModal';
 import { StartScreen, type StartError } from './components/StartScreen';
-import { Workspace } from './components/Workspace';
+import { LEAVE_CONFIRM, Workspace } from './components/Workspace';
 import { deepFreeze } from './lib/freeze';
 
 interface Loaded {
@@ -107,6 +107,37 @@ export function App() {
     [loadRaw, samples],
   );
 
+  /* ---------- Кнопка «Назад» браузера возвращает на стартовый экран, а не уводит со страницы ---------- */
+  const dirtyRef = useRef(false);
+  const onDirty = useCallback((d: boolean) => {
+    dirtyRef.current = d;
+  }, []);
+  const closeProcess = useCallback(() => {
+    dirtyRef.current = false;
+    setLoaded(null);
+    setBoot((b) => b + 1);
+  }, []);
+  const loadedKey = loaded?.key ?? null;
+  useEffect(() => {
+    if (loadedKey === null) return;
+    const mark = { apaWorkspace: loadedKey };
+    try {
+      window.history.pushState(mark, '');
+    } catch {
+      return;
+    }
+    const onPop = () => {
+      if (dirtyRef.current && !window.confirm(LEAVE_CONFIRM)) {
+        /* Пользователь остался: возвращаем запись истории рабочего экрана. */
+        window.history.pushState(mark, '');
+        return;
+      }
+      closeProcess();
+    };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, [loadedKey, closeProcess]);
+
   if (loaded) {
     return (
       <Workspace
@@ -116,9 +147,13 @@ export function App() {
         validation={loaded.validation}
         meta={meta}
         sampleScenario={loaded.sampleScenario}
+        onDirty={onDirty}
         onExit={() => {
-          setLoaded(null);
-          setBoot((b) => b + 1);
+          /* Подтверждение уже получено в рабочем экране. Уходим через историю, чтобы «Вперёд/Назад» остались согласованными. */
+          dirtyRef.current = false;
+          const st = window.history.state as { apaWorkspace?: number } | null;
+          if (st && st.apaWorkspace === loaded.key) window.history.back();
+          else closeProcess();
         }}
       />
     );

@@ -86,7 +86,7 @@ export function WarnSummary({ items }: { items: ApiWarning[] }) {
         <IconInfo size={15} />
         <span>
           {items.length === 1 ? 'Предупреждение сервера' : `Предупреждения сервера: ${items.length}`}
-          <span className="muted"> — не мешают расчёту</span>
+          <span className="muted"> — {items.length === 1 ? 'не мешает' : 'не мешают'} расчёту</span>
         </span>
       </summary>
       <ul>

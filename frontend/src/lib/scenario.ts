@@ -34,6 +34,11 @@ export interface ScenarioDraft {
 
 export const AUTOMATION_FREE: ReadonlySet<Technology> = new Set<Technology>(['manual', 'none']);
 
+/** Черновик текста допущения: подставляется, когда пользователь задал своё время, а объяснение ещё не написал. */
+export const ASSUMPTION_DRAFT = 'Допущение пользователя: уточнить основание до пилота.';
+/** Черновик обоснования, когда технология выбрана вручную и не совпадает с рекомендацией. */
+export const RATIONALE_DRAFT = 'Выбор пользователя: уточнить обоснование до пилота.';
+
 export function emptyMetric(): MetricDraft {
   return { mode: 'unchanged', input: '', assumption: '' };
 }

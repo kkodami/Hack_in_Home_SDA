@@ -2,9 +2,9 @@ import { useEffect, useId, useRef, type ReactNode } from 'react';
 import { KIND_LABEL, techName, toList, type MetaView } from '../api/normalize';
 import { TECHNOLOGIES, type StepFacts, type StepOverride, type Technology } from '../api/types';
 import { factor, hours, isNum, minutes, money, pct, rate } from '../lib/format';
-import { AUTOMATION_FREE, emptyMetric, type MetricDraft, type Mode, type StepDraft } from '../lib/scenario';
+import { ASSUMPTION_DRAFT, AUTOMATION_FREE, emptyMetric, RATIONALE_DRAFT, type MetricDraft, type Mode, type StepDraft } from '../lib/scenario';
 import { Field, Seg } from './common';
-import { IconAlert, IconApply, IconClose, IconEye, IconLock, IconPersonCheck, IconReset } from './Icons';
+import { IconAlert, IconApply, IconChevronDown, IconClose, IconEye, IconLock, IconPersonCheck, IconReset } from './Icons';
 import { Diff, TimeBar } from './StepBits';
 import type { Scale, StepView } from './stepModel';
 
@@ -28,6 +28,13 @@ export function StepPanel(p: Props) {
   const rec = a?.recommendation;
   const ref = useRef<HTMLElement>(null);
   const hid = useId();
+  const editId = `${hid}-edit`;
+  const toEditor = () => {
+    const el = document.getElementById(editId);
+    if (!el) return;
+    el.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    el.querySelector<HTMLElement>('select, input, textarea')?.focus({ preventScroll: true });
+  };
 
   useEffect(() => {
     ref.current?.focus();
@@ -71,6 +78,13 @@ export function StepPanel(p: Props) {
         </header>
 
         <div className="panel-body">
+          <div className="panel-jump">
+            <button type="button" className="btn btn-sm" onClick={toEditor}>
+              <IconChevronDown />
+              <span>Изменить допущения To-Be</span>
+            </button>
+            <span className="small muted">{view.draft ? 'этап изменён в сценарии' : 'сейчас как в As-Is'}</span>
+          </div>
           <Block n="1" title="Факты" sub="из JSON процесса и расчётные доли">
             <TimeBar processing={s.processing_min} waiting={s.waiting_min} scale={p.scale} />
             <dl className="facts">
@@ -117,7 +131,7 @@ export function StepPanel(p: Props) {
             )}
           </Block>
 
-          <Block n="3" title="Допущения To-Be" sub="ваши гипотезы — меняют только To-Be">
+          <Block n="3" id={editId} title="Допущения To-Be" sub="ваши гипотезы — меняют только To-Be">
             <Editor {...p} />
           </Block>
         </div>
@@ -126,9 +140,9 @@ export function StepPanel(p: Props) {
   );
 }
 
-function Block({ n, title, sub, children }: { n: string; title: string; sub: string; children: ReactNode }) {
+function Block({ n, title, sub, children, id }: { n: string; title: string; sub: string; children: ReactNode; id?: string }) {
   return (
-    <section className={`pblock pblock-${n}`}>
+    <section id={id} className={`pblock pblock-${n}`}>
       <div className="pblock-head">
         <span className="pblock-n">{n}</span>
         <h3>{title}</h3>
@@ -290,6 +304,8 @@ function Editor(p: Props) {
     const base: StepDraft = d ?? { technology: t, rationale: '', processing: emptyMetric(), waiting: emptyMetric(), human_control: '' };
     const next: StepDraft = { ...base, technology: t };
     if (!d && rec && rec.technology === t) next.rationale = rec.rationale;
+    /* Технология выбрана вручную: черновик обоснования, чтобы пересчёт не блокировался пустым полем. */
+    if (!next.rationale.trim()) next.rationale = RATIONALE_DRAFT;
     if (s.automation_policy === 'human_review' && !AUTOMATION_FREE.has(t) && !next.human_control && rec?.human_control) next.human_control = rec.human_control;
     p.onChange(next);
   };
@@ -335,7 +351,12 @@ function Editor(p: Props) {
 
       {d ? (
         <>
-          <Field label="Обоснование выбора" htmlFor={`${uid}-rat`} error={errors.rationale}>
+          <Field
+            label="Обоснование выбора"
+            htmlFor={`${uid}-rat`}
+            error={errors.rationale}
+            hint={d.rationale.trim() === RATIONALE_DRAFT ? 'Это черновик — замените своим обоснованием выбора технологии.' : undefined}
+          >
             <textarea
               id={`${uid}-rat`}
               className="input"
@@ -492,7 +513,15 @@ function MetricEditor({
         label={`${title}: способ изменения`}
         value={m.mode}
         options={MODE_OPTS}
-        onChange={(mode) => onChange({ ...m, mode, input: mode === m.mode ? m.input : mode === 'factor' ? '1' : mode === 'value' ? String(base).replace('.', ',') : '' })}
+        onChange={(mode) =>
+          onChange({
+            ...m,
+            mode,
+            input: mode === m.mode ? m.input : mode === 'factor' ? '1' : mode === 'value' ? String(base).replace('.', ',') : '',
+            /* Своё время без объяснения блокировало бы пересчёт: подставляем редактируемый черновик допущения. */
+            assumption: mode !== 'unchanged' && !m.assumption.trim() ? ASSUMPTION_DRAFT : m.assumption,
+          })
+        }
       />
       {m.mode !== 'unchanged' ? (
         <>
@@ -507,14 +536,19 @@ function MetricEditor({
                 className="input num"
                 inputMode="decimal"
                 value={m.input}
-                onChange={(e) => onChange({ ...m, input: e.target.value })}
+                onChange={(e) => onChange({ ...m, input: e.target.value, assumption: m.assumption.trim() ? m.assumption : ASSUMPTION_DRAFT })}
                 aria-invalid={!!err}
               />
               {m.mode === 'value' ? <span className="affix">мин</span> : null}
             </div>
             {err ? <div className="field-error">{err}</div> : null}
           </div>
-          <Field label="Объяснение допущения (обязательно)" htmlFor={`${uid}-a`} error={errA}>
+          <Field
+            label="Объяснение допущения (обязательно)"
+            htmlFor={`${uid}-a`}
+            error={errA}
+            hint={m.assumption.trim() === ASSUMPTION_DRAFT ? 'Это черновик допущения — замените его своим основанием: на чём основано новое время.' : undefined}
+          >
             <textarea
               id={`${uid}-a`}
               className="input"

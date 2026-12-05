@@ -66,7 +66,12 @@ export function EconomicsView({ source, scenario, blocked, meta }: Props) {
   const bodyKey = JSON.stringify(body ? { s: body.scenario, c: body.costs, h: body.horizon_months } : null);
 
   useEffect(() => {
-    if (!body) return;
+    /* Сообщение сервера относилось к прошлому вводу: при любом изменении полей оно снимается. */
+    setErrors(null);
+    if (!body) {
+      setPending(false);
+      return;
+    }
     const ctrl = new AbortController();
     setPending(true);
     const t = window.setTimeout(() => {
@@ -92,6 +97,8 @@ export function EconomicsView({ source, scenario, blocked, meta }: Props) {
   const d = data;
   const provided = !!d?.costs.provided;
   const noEffect = !!d && d.gross.gross_labor_saving_rub_per_month === 0;
+  /** Ввод с ошибкой не отправляется на сервер: ниже остаётся результат прошлого корректного ввода. */
+  const outdated = !!d && (localBad || blocked || !!errors);
 
   return (
     <div className="stack-16 eco">
@@ -155,8 +162,18 @@ export function EconomicsView({ source, scenario, blocked, meta }: Props) {
         </div>
       ) : null}
 
+      {outdated && localBad ? (
+        <div className="notice" role="status">
+          <IconInfo className="notice-icon" />
+          <div>
+            Во вводе есть ошибка — расчёт не обновлён. Ниже показан результат <b>по предыдущим значениям</b>; исправьте поле, и экономика пересчитается.
+          </div>
+        </div>
+      ) : null}
+
       {d ? (
-        <div className={`stack-16${pending ? ' is-stale-soft' : ''}`}>
+        <div className={`stack-16${pending || outdated ? ' is-stale-soft' : ''}${outdated ? ' eco-outdated' : ''}`} aria-disabled={outdated || undefined}>
+          {outdated ? <div className="eco-outdated-tag">по предыдущим значениям</div> : null}
           {noEffect ? (
             <div className="notice" role="status">
               <IconInfo className="notice-icon" />

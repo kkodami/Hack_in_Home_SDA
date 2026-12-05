@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import { KIND_LABEL, THRESHOLD_TITLE, techName, type MetaView } from '../api/normalize';
 import type { AnalyzeResponse, ApiErrorItem, MetaThreshold, Process, Settings } from '../api/types';
-import { hours, integer, isNum, minutes, money, numToInput, parseNum, pct, rate, signed } from '../lib/format';
+import { hours, integer, isNum, minutes, money, numToInput, parseNum, pct, plural, rate, signed } from '../lib/format';
+import { NO_CHANGE_NOTE, noChangeKind } from '../lib/reportMd';
 import { ErrorList, Spinner } from './common';
-import { IconApply, IconCheck, IconChevronDown, IconReset, IconRules } from './Icons';
+import { IconApply, IconCheck, IconChevronDown, IconInfo, IconReset, IconRules } from './Icons';
 import { PolicyMark, SignalChips } from './StepBits';
 import { RecBody } from './StepPanel';
 import type { StepView } from './stepModel';
@@ -34,16 +35,18 @@ export function AnalysisView(p: Props) {
     );
   }
   const good = a.verdict.status === 'no_changes_needed';
+  /* «Изменения не требуются» бывает трёх видов; «проблемы уровня процесса» — не «всё хорошо». */
+  const kind = noChangeKind(a) ?? 'clean';
   const withRec = p.views.filter((v) => v.analysis && v.analysis.recommendation.kind !== 'keep').length;
 
   return (
     <div className="stack-16">
       <section className={`verdict ${good ? 'verdict-good' : 'verdict-work'}`} aria-labelledby="verdict-title">
         <div className="verdict-icon" aria-hidden="true">
-          {good ? <IconCheck size={22} /> : <IconRules size={22} />}
+          {good ? kind === 'process' ? <IconInfo size={22} /> : <IconCheck size={22} /> : <IconRules size={22} />}
         </div>
         <div className="verdict-main">
-          <div className="verdict-kicker">{good ? 'Вердикт анализа' : `Вердикт: есть что улучшить · ${withRec} из ${p.views.length} этапов`}</div>
+          <div className="verdict-kicker">{good ? 'Вердикт анализа' : `Вердикт: есть что улучшить · ${withRec} из ${p.views.length} ${plural(p.views.length, 'этапа', 'этапов', 'этапов')}`}</div>
           <h2 id="verdict-title" className="verdict-title">
             {a.verdict.title}
           </h2>
@@ -56,9 +59,7 @@ export function AnalysisView(p: Props) {
             </ul>
           ) : null}
           {good ? (
-            <p className="verdict-note">
-              Это полноценный результат анализа: ни один этап не превысил пороги с учётом условий существенности, поэтому предлагать технологии ради технологий не нужно.
-            </p>
+            <p className="verdict-note">{NO_CHANGE_NOTE[kind]}</p>
           ) : (
             <div className="verdict-actions">
               <button type="button" className="btn btn-primary" onClick={p.onApplyAll}>
