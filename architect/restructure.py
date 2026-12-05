@@ -7,6 +7,7 @@
 нельзя заменить машинной ролью (is_machine_role), у каждой операции есть обоснование.
 Всё детерминировано: никаких random, времени и сети.
 """
+import math
 from copy import deepcopy
 
 from . import calc
@@ -307,6 +308,22 @@ def _op_remove(i, op, state):
     return f"Удалён этап {_label(step)}; соседние этапы связаны напрямую."
 
 
+
+def _sum_out(total):
+    """Сумма времён объединяемых этапов → JSON-число, не меньше точной суммы.
+
+    Округление до 6 знаков превращало сумму очень малых времён в 0 — объединение выглядело как сокращение
+    работы и давало ложную экономию. Здесь число выдаётся без округления вниз: если ближайшее представимое
+    значение меньше суммы, берётся следующее вверх."""
+    value = calc.out(total)
+    if calc.D(value) == total:
+        return value
+    value = float(total)
+    while calc.D(value) < total:
+        value = math.nextafter(value, math.inf)
+    return value
+
+
 def _op_merge(i, op, state):
     ids, ns = op["step_ids"], op["new_step"]
     p = f"operations[{i}]"
@@ -355,8 +372,8 @@ def _op_merge(i, op, state):
     sum_p = calc.dsum(D(s["processing_min"]) for s in steps)
     sum_w = calc.dsum(D(s["waiting_min"]) for s in steps)
     new = {"step_id": ns["step_id"], "name": ns["name"], "role": ns["role"], "action_type": ns["action_type"],
-           "processing_min": ns.get("processing_min", calc.out(sum_p)),
-           "waiting_min": ns.get("waiting_min", calc.out(sum_w)),
+           "processing_min": ns.get("processing_min", _sum_out(sum_p)),
+           "waiting_min": ns.get("waiting_min", _sum_out(sum_w)),
            "automation_policy": policy}
     if "error_rate" in ns:
         new["error_rate"] = ns["error_rate"]

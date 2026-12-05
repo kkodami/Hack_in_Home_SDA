@@ -234,6 +234,9 @@ def compute(process, scenario, costs=None, horizon=DEFAULT_HORIZON, levels=DEFAU
     # Точка безубыточности по объёму: валовая экономия линейна по объёму (per_case ₽ на экземпляр).
     if not provided:
         be_volume, be_note = None, NOT_PROVIDED
+    elif per_case < ZERO:
+        be_volume, be_note = None, ("To-Be увеличивает трудозатраты на один экземпляр: чистая месячная экономия "
+                                    "отрицательна при любом положительном объёме, точки безубыточности нет.")
     elif monthly == ZERO:
         be_volume, be_note = 0, "Ежемесячных затрат нет: чистая месячная экономия не отрицательна при любом объёме."
     elif per_case <= ZERO:

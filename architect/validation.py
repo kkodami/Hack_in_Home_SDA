@@ -556,6 +556,9 @@ def summarize(process):
 
 # ---------------------------------------------------------------- сценарий
 
+_OVERRIDE_PATH = re.compile(r"step_overrides\[(\d+)\](?:$|[.\[])")
+
+
 def _has_error_under(errors, prefix):
     """Есть ли ошибка по пути prefix или внутри него (step_overrides[1] не задевает step_overrides[10])."""
     return any(e["path"] == prefix or e["path"].startswith(prefix + ".") or e["path"].startswith(prefix + "[")
@@ -578,8 +581,14 @@ def validate_scenario(process, scenario, process_ok=True):
     if not isinstance(overrides, list) or any(e["path"] == "step_overrides" for e in errors):
         overrides = []  # ошибка у массива целиком — по отдельным изменениям ничего не проверяем
     shape_errors = list(errors)
-    clean = [(i, o) for i, o in enumerate(overrides)
-             if isinstance(o, dict) and not _has_error_under(shape_errors, f"step_overrides[{i}]")]
+    # Номера изменений с ошибками схемы и лимитов собираются за один проход по ошибкам: поиск по всем ошибкам
+    # для каждого изменения давал квадратичное время на тысячах записей.
+    broken = set()
+    for e in shape_errors:
+        m = _OVERRIDE_PATH.match(e["path"])
+        if m:
+            broken.add(int(m.group(1)))
+    clean = [(i, o) for i, o in enumerate(overrides) if isinstance(o, dict) and i not in broken]
 
     for i, o in clean:
         where, _ = describer.where(["step_overrides", i])

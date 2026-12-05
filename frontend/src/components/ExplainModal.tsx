@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { api, failureList, isAbort } from '../api/client';
 import type { AiExplainResponse, AnalyzeResponse, ApiErrorItem, Process } from '../api/types';
-import { integer, plural } from '../lib/format';
+import { integer, numToInput, plural } from '../lib/format';
 import { AiBadge, AiDisclosure, useAiStatus, useElapsed } from './AiBits';
 import { ErrorList, Modal, Spinner } from './common';
 
@@ -18,7 +18,7 @@ interface Props {
 function factValue(v: unknown): string {
   if (v === null || v === undefined) return '—';
   if (typeof v === 'string') return v;
-  if (typeof v === 'number') return String(v).replace('.', ',');
+  if (typeof v === 'number') return Number.isFinite(v) ? numToInput(v) : String(v);
   if (typeof v === 'boolean') return v ? 'да' : 'нет';
   if (Array.isArray(v)) {
     if (!v.length) return 'нет';

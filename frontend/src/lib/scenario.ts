@@ -3,6 +3,7 @@
  * Никаких расчётов KPI здесь нет — только преобразование пользовательского ввода.
  */
 import type { Process, ProcessStep, Scenario, StepOverride, Technology } from '../api/types';
+import { dict } from './dict';
 import { numToInput, parseNum } from './format';
 
 export type Mode = 'unchanged' | 'value' | 'factor';
@@ -43,12 +44,32 @@ export function emptyMetric(): MetricDraft {
   return { mode: 'unchanged', input: '', assumption: '' };
 }
 
+/** Серверный предел длины коротких строк (scenario_id, name): LIMITS.max_short_string. */
+const MAX_SHORT_STRING = 200;
+
+/** Обрезка по символам Юникода (сервер считает так же), без разрыва суррогатных пар. */
+function clip(s: string, max = MAX_SHORT_STRING): string {
+  if (s.length <= max) return s;
+  const chars = Array.from(s);
+  return chars.length > max ? chars.slice(0, max).join('') : s;
+}
+
+/** Идентификатор и название сценария по умолчанию: при длинном process_id укладываются в серверный предел. */
+function defaultScenarioId(process: Process): string {
+  return clip(`UI-${process.process_id}`);
+}
+
+function defaultScenarioName(process: Process): string {
+  return clip(`Сценарий To-Be для ${process.process_id}`);
+}
+
 export function emptyDraft(process: Process): ScenarioDraft {
   return {
-    scenario_id: `UI-${process.process_id}`,
-    name: `Сценарий To-Be для ${process.process_id}`,
+    scenario_id: defaultScenarioId(process),
+    name: defaultScenarioName(process),
     note: 'Гипотезы аналитика; исходный As-Is не изменяется.',
-    steps: {},
+    /* step_id — произвольная строка, в том числе «constructor» и «__proto__»: словарь без прототипа. */
+    steps: dict<StepDraft>(),
     volume: null,
     rate: null,
     globalFactor: null,
@@ -73,7 +94,7 @@ export function stepDraftFromOverride(o: StepOverride): StepDraft {
 
 export function draftFromScenario(process: Process, s: Scenario): ScenarioDraft {
   const base = emptyDraft(process);
-  const steps: Record<string, StepDraft> = {};
+  const steps = dict<StepDraft>();
   for (const o of s.step_overrides ?? []) steps[o.step_id] = stepDraftFromOverride(o);
   return {
     ...base,
@@ -91,10 +112,10 @@ export function isAutomatable(step: ProcessStep, d: StepDraft | undefined): bool
 }
 
 export function globalAssumption(f: number): string {
-  return `Общий сценарный множитель активного времени ×${String(f).replace('.', ',')} для автоматизируемых этапов — гипотеза для оценки чувствительности, не подтверждённый эффект.`;
+  return `Общий сценарный множитель активного времени ×${numToInput(f)} для автоматизируемых этапов — гипотеза для оценки чувствительности, не подтверждённый эффект.`;
 }
 
-/** Ключ локальной ошибки: `${step_id}.${field}` */
+/** Ключ локальной ошибки: `${step_id}.${field}`; в step_id могут быть точки, в field их нет. */
 export type LocalErrors = Record<string, string>;
 
 export interface Serialized {
@@ -120,7 +141,7 @@ export function serialize(process: Process, d: ScenarioDraft, opts: { forExport?
 
     let proc = sd.processing;
     if (d.globalFactor !== null && isAutomatable(step, sd)) {
-      proc = { mode: 'factor', input: String(d.globalFactor), assumption: globalAssumption(d.globalFactor) };
+      proc = { mode: 'factor', input: numToInput(d.globalFactor), assumption: globalAssumption(d.globalFactor) };
       globalApplied.push(step.step_id);
     }
 
@@ -163,9 +184,9 @@ export function serialize(process: Process, d: ScenarioDraft, opts: { forExport?
     return { scenario: null, order, localErrors, globalApplied };
   }
   const scenario: Scenario = {
-    scenario_id: d.scenario_id || `UI-${process.process_id}`,
+    scenario_id: d.scenario_id || defaultScenarioId(process),
     process_id: process.process_id,
-    name: d.name || `Сценарий To-Be для ${process.process_id}`,
+    name: d.name || defaultScenarioName(process),
     ...(d.note.trim() ? { note: d.note.trim() } : {}),
     ...(hasCtx ? { comparison_context: ctx } : {}),
     step_overrides: overrides,

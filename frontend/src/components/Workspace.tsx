@@ -5,6 +5,7 @@ import type { AnalyzeResponse, ApiErrorItem, ApiWarning, Process, Scenario, Sett
 import { useCalculate } from '../hooks/useCalculate';
 import { MOBILE_QUERY, useMediaQuery } from '../hooks/useMediaQuery';
 import { downloadJson, downloadText, safeFileName } from '../lib/download';
+import { dict } from '../lib/dict';
 import { buildReportMarkdown, noChangeKind } from '../lib/reportMd';
 import { integer, money, plural } from '../lib/format';
 import {
@@ -114,20 +115,21 @@ export function Workspace({ source, process, validation, meta, sampleScenario, o
 
   const serverErrors = calc.failure && calc.failure.kind === 'validation' ? calc.failure.errors : NO_ERRORS;
   const { stepErrors, ctxErrors, generalErrors } = useMemo(() => {
-    const se: Record<string, Record<string, string>> = {};
-    const ce: Record<string, string> = {};
+    /* Ключи — step_id и имена полей из ответа сервера: словари без прототипа. */
+    const se = dict<Record<string, string>>();
+    const ce = dict<string>();
     const ge: ApiErrorItem[] = [];
     for (const [k, msg] of Object.entries(ser.localErrors)) {
-      const dot = k.indexOf('.');
+      const dot = k.lastIndexOf('.');
       const sid = k.slice(0, dot);
-      (se[sid] ??= {})[k.slice(dot + 1)] = msg;
+      (se[sid] ??= dict<string>())[k.slice(dot + 1)] = msg;
     }
     for (const e of serverErrors) {
       const ov = parseOverridePath(e.path);
       const sid = ov ? ser.order[ov.index] : undefined;
       if (ov && sid) {
         const f = editorField(ov.field);
-        const box = (se[sid] ??= {});
+        const box = (se[sid] ??= dict<string>());
         box[f] = box[f] ? `${box[f]} ${e.message}` : e.message;
         continue;
       }
@@ -182,7 +184,7 @@ export function Workspace({ source, process, validation, meta, sampleScenario, o
   const setStep = useCallback((id: string, d: StepDraft | undefined) => {
     setActiveVariant(null);
     setDraft((prev) => {
-      const steps = { ...prev.steps };
+      const steps = dict(prev.steps);
       if (d) steps[id] = d;
       else delete steps[id];
       return { ...prev, steps };
@@ -203,7 +205,7 @@ export function Workspace({ source, process, validation, meta, sampleScenario, o
   const applyAll = () => {
     if (!analysis) return;
     const s = analysis.suggested_scenario;
-    const steps: Record<string, StepDraft> = {};
+    const steps = dict<StepDraft>();
     for (const o of s.step_overrides) steps[o.step_id] = stepDraftFromOverride(o);
     setActiveVariant(null);
     setDraft((prev) => ({ ...prev, steps, scenario_id: s.scenario_id, name: s.name, note: s.note ?? prev.note }));
