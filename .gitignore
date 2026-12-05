@@ -5,7 +5,4 @@ __pycache__/
 .venv/
 .env
 .pytest_cache/
-
-node_modules/
-.pytest_cache/
 .DS_Store
